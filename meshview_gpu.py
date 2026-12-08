@@ -26,7 +26,7 @@ from stl_3mf_preview import parse_3mf, parse_stl
 from mesh_repair import inspect_mesh, repair_mesh, write_ascii_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.8"
+APP_VERSION = "1.0.9"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 
@@ -421,7 +421,7 @@ class GPUPreviewApp:
         fill = (0.10, 0.39, 0.36, 1.0) if primary and hovered else (0.08, 0.31, 0.30, 1.0) if primary else (
             (0.15, 0.25, 0.29, 1.0) if hovered or active else (0.10, 0.15, 0.19, 1.0))
         border = (0.22, 0.70, 0.64, 1.0) if active or primary else (0.25, 0.34, 0.39, 1.0)
-        self._rounded_rect(x, y, width, height, 7, fill, border)
+        self._rounded_rect(x, y, width, height, 7, fill, fill)
         rendered = self.small_font.render(label, True, (225, 238, 240))
         self._draw_text(label, (x + (width - rendered.get_width()) // 2, y + (height - rendered.get_height()) // 2),
                         (225, 238, 240), self.small_font)
@@ -429,9 +429,8 @@ class GPUPreviewApp:
     def _draw_sidebar(self) -> None:
         panel_x = self.width - self.sidebar_width
         self._rect_top(panel_x, 58, self.sidebar_width, self.height - 100, (0.055, 0.075, 0.095, 0.98))
-        self._rect_top(panel_x, 58, 1, self.height - 100, (0.18, 0.31, 0.35, 1.0))
         self._draw_text("Esplora file", (panel_x + 16, 68), (232, 242, 245), self.brand_font)
-        self._panel_button(panel_x + self.sidebar_width - 44, 64, 30, 28, "�")
+        self._panel_button(panel_x + self.sidebar_width - 44, 64, 30, 28, "X")
         self._draw_text("MODELLO", (panel_x + 14, 101), (122, 169, 180), self.small_font)
         actions = (("Controlla", 14), ("Ripara", 111), ("Salva", 208))
         for label, offset in actions:
@@ -439,18 +438,17 @@ class GPUPreviewApp:
                                active=(label == "Salva" and self.repaired_triangles is not None),
                                primary=(label == "Ripara"))
         search_fill = (0.09, 0.14, 0.18, 1.0) if self.search_focused else (0.07, 0.11, 0.14, 1.0)
-        self._rounded_rect(panel_x + 12, 158, self.sidebar_width - 24, 32, 7,
-                           search_fill, (0.20, 0.40, 0.43, 1.0) if self.search_focused else (0.20, 0.29, 0.34, 1.0))
+        self._rounded_rect(panel_x + 12, 158, self.sidebar_width - 24, 32, 7, search_fill, search_fill)
         query = self.explorer_search or "Cerca file STL o 3MF..."
         color = (226, 238, 242) if self.explorer_search else (123, 151, 164)
-        shown_query = query[:36] + ("." if len(query) > 36 else "")
+        shown_query = query[:36]
         self._draw_text(shown_query, (panel_x + 22, 167), color, self.small_font)
         self._panel_button(panel_x + 12, 198, 92, 26, "Questo PC", active=not self.explorer_current_dir)
         if self.explorer_current_dir:
-            self._panel_button(panel_x + 111, 198, 32, 26, "")
+            self._panel_button(panel_x + 111, 198, 32, 26, "UP")
             path_label = self.explorer_current_dir
         else:
-            path_label = "Unit� disponibili"
+            path_label = "Unita disponibili"
         available = max(6, (self.sidebar_width - 168) // 7)
         if len(path_label) > available:
             path_label = "." + path_label[-(available - 1):]
@@ -470,9 +468,10 @@ class GPUPreviewApp:
                 hovered = panel_x + 8 <= self.mouse_pos[0] < self.width - 8 and y <= self.mouse_pos[1] < y + row_height
                 if hovered:
                     self._rect_top(panel_x + 8, y, self.sidebar_width - 16, row_height, (0.12, 0.20, 0.24, 1.0))
-                marker = "?" if is_dir else "�"
+                extension = os.path.splitext(name)[1].lower()
+                marker = "DIR" if is_dir else "3MF" if extension == ".3mf" else "STL"
                 color = (127, 210, 192) if is_dir else (190, 207, 216)
-                label = name[:34] + ("." if len(name) > 34 else "")
+                label = name[:34]
                 self._draw_text(f"{marker}  {label}", (panel_x + 18, y + 7), color, self.small_font)
             if len(visible) > max_rows and max_rows > 0:
                 self._draw_text(f"{self.explorer_scroll + 1}-{min(self.explorer_scroll + max_rows, len(visible))} di {len(visible)}",
@@ -585,12 +584,6 @@ class GPUPreviewApp:
             glVertex2f(*vertex)
         glVertex2f(*vertices[0])
         glEnd()
-        glColor4f(*border)
-        glLineWidth(1.0)
-        glBegin(GL_LINE_LOOP)
-        for vertex in vertices:
-            glVertex2f(*vertex)
-        glEnd()
 
     def _button(self, x: int, width: int, label: str, active: bool = False,
                 primary: bool = False, update: bool = False) -> None:
@@ -612,7 +605,7 @@ class GPUPreviewApp:
             fill = (0.12, 0.17, 0.22, 1.0) if not hovered else (0.18, 0.25, 0.31, 1.0)
             border = (0.22, 0.30, 0.36, 1.0) if not hovered else (0.33, 0.55, 0.58, 1.0)
             text_color = (215, 226, 236)
-        self._rounded_rect(x, y, width, height, 9, fill, border)
+        self._rounded_rect(x, y, width, height, 9, fill, fill)
         text_surface = self.small_font.render(label, True, text_color)
         tx = x + (width - text_surface.get_width()) // 2
         ty = y + (height - text_surface.get_height()) // 2
@@ -648,7 +641,7 @@ class GPUPreviewApp:
         self._button(986, 120, f"v{self.update_available} pronta" if self.update_available else "Aggiornamenti",
                      bool(self.update_available), update=bool(self.update_available))
         self._draw_text(APP_NAME, (18, 16), (238, 246, 250), self.brand_font)
-        self._draw_text("STL  �  3MF", (18, 36), (125, 160, 174), self.small_font)
+        self._draw_text("STL / 3MF", (18, 36), (125, 160, 174), self.small_font)
         if not self.sidebar_open:
             self._panel_button(self.width - 92, 63, 80, 31, "File  >", primary=True)
         self._draw_text(self.status[:max(20, self.width // 9)], (18, self.height - 28), (174, 190, 204), self.small_font)
