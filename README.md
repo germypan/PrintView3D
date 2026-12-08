@@ -62,4 +62,5 @@ L'app controlla le release pubbliche del repository `germypan/PrintView3D`. Per 
 
 - Apertura dei progetti 3MF multi-modello con oggetti collegati tramite l'estensione Production.
 - L'installatore assegna un'icona PrintView3D di riserva ai file STL e 3MF; in Esplora file le miniature mostrano il modello quando Windows le genera.
+- Il generatore di miniature supporta modelli 3MF collegati e viene registrato sia per estensione sia per tipo di file, per maggiore compatibilita con Esplora file.
 
