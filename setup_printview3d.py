@@ -17,9 +17,9 @@ THUMBNAIL_CLSID = "{7D1B70A5-8FE9-4A2D-AED7-FD4038A433D1}"
 THUMBNAIL_HANDLER = "{E357FCCD-A995-4576-B01F-234630154E96}"
 
 
-def bundled_exe() -> Path:
+def bundled_app_dir() -> Path:
     bundle_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
-    return bundle_dir / f"{APP_NAME}.exe"
+    return bundle_dir / APP_NAME
 
 
 def bundled_thumbnail_provider() -> Path:
@@ -138,17 +138,36 @@ class SetupWindow:
         self.install_button.pack(pady=15)
 
     def install(self) -> None:
-        source = bundled_exe()
-        if not source.is_file():
-            messagebox.showerror("File mancante", f"Non trovo {APP_NAME}.exe nei file dell'installatore.", parent=self.root)
+        source_dir = bundled_app_dir()
+        if not source_dir.is_dir():
+            messagebox.showerror("File mancante", f"Non trovo la cartella dell'app: {source_dir}", parent=self.root)
             return
         self.install_button.configure(state="disabled")
         self.status.configure(text="Installazione in corso...")
         self.root.update_idletasks()
+        app_dir = INSTALL_DIR / "app"
+        staging_dir = INSTALL_DIR / ".app-staging"
+        backup_dir = INSTALL_DIR / ".app-backup"
         try:
             INSTALL_DIR.mkdir(parents=True, exist_ok=True)
-            target = INSTALL_DIR / f"{APP_NAME}.exe"
-            shutil.copy2(source, target)
+            if not app_dir.exists() and backup_dir.exists():
+                os.replace(backup_dir, app_dir)
+            if staging_dir.exists():
+                shutil.rmtree(staging_dir)
+            if backup_dir.exists():
+                shutil.rmtree(backup_dir)
+            shutil.copytree(source_dir, staging_dir)
+            if app_dir.exists():
+                os.replace(app_dir, backup_dir)
+            try:
+                os.replace(staging_dir, app_dir)
+            except Exception:
+                if backup_dir.exists() and not app_dir.exists():
+                    os.replace(backup_dir, app_dir)
+                raise
+            if backup_dir.exists():
+                shutil.rmtree(backup_dir)
+            target = app_dir / f"{APP_NAME}.exe"
             thumbnail_source = bundled_thumbnail_provider()
             thumbnail_target = INSTALL_DIR / thumbnail_source.name
             if not thumbnail_source.is_file():
@@ -157,12 +176,17 @@ class SetupWindow:
             register_file_types(target)
             register_thumbnail_provider(thumbnail_target)
             create_shortcut(target)
-            self.status.configure(text="Installazione completata: associazioni e anteprime STL/3MF attive.")
+            legacy_exe = INSTALL_DIR / f"{APP_NAME}.exe"
+            if legacy_exe.exists():
+                try:
+                    legacy_exe.unlink()
+                except OSError:
+                    pass
+            self.status.configure(text="Installazione completata: app e anteprime STL/3MF aggiornate.")
             self.install_button.configure(text="Avvia PrintView3D", state="normal", command=lambda: self.launch(target))
         except Exception as exc:
             self.install_button.configure(state="normal")
             messagebox.showerror("Installazione non riuscita", str(exc), parent=self.root)
-
     def launch(self, target: Path) -> None:
         try:
             subprocess.Popen([str(target)], cwd=str(target.parent))
