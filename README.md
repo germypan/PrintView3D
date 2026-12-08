@@ -19,7 +19,7 @@ Per aggiungere PrintView3D a `Apri con` e mostrare le miniature 3D in Esplora fi
 - Viste isometrica e frontale, adattamento e zoom con rotellina.
 - Pannello con larghezza, profondità e altezza in millimetri.
 - Misura di distanze tra punti visibili: seleziona due punti per la distanza, altri punti per i segmenti successivi e il totale.
-- Modalità `Superfici` con sei colori per direzione delle facce (+X, -X, +Y, -Y, +Z e -Z), attiva all'apertura sia per STL sia per 3MF; puoi tornare ai colori originali del modello.
+- Modalità `Superfici` con pareti curve in un colore uniforme e piani orizzontali distinti per altezza; puoi tornare ai colori originali del modello.
 - Controllo automatico delle release GitHub all'avvio. Nell'app installata, `Aggiornamenti` scarica e verifica il setup, poi lo apre dopo la chiusura dell'app per completare l'installazione.
 
 ## Comandi
@@ -27,7 +27,7 @@ Per aggiungere PrintView3D a `Apri con` e mostrare le miniature 3D in Esplora fi
 - Trascina con il tasto sinistro sul modello per ruotare.
 - Usa la rotellina per lo zoom.
 - `Dimensioni` mostra o nasconde le quote del modello.
-- `Superfici` attiva o disattiva la palette per direzione; STL e 3MF si aprono con questa modalità attiva, mentre i colori/materiali originali restano disponibili disattivandola.
+- `Superfici` attiva o disattiva i colori per tipo di superficie; STL e 3MF si aprono con questa modalità attiva, mentre i colori/materiali originali restano disponibili disattivandola.
 - Dall'installatore, PrintView3D si registra tra le app per STL e 3MF e aggiunge il generatore di miniature di Esplora file. Se le miniature non compaiono subito, aggiorna la cartella o riavvia Esplora file per svuotare la cache delle icone.
 - `Misura` attiva la selezione dei punti; `Azzera` cancella la misura.
 - Scorciatoie: `O` apri, `F` adatta, `1` isometrica, `2` frontale, `M` misura, `D` dimensioni, `A` azzera.
@@ -62,5 +62,5 @@ L'app controlla le release pubbliche del repository `germypan/PrintView3D`. Il p
 - Apertura dei progetti 3MF multi-modello con oggetti collegati tramite l'estensione Production.
 - L'installatore assegna un'icona PrintView3D di riserva ai file STL e 3MF; in Esplora file le miniature mostrano il modello quando Windows le genera.
 - Il generatore di miniature supporta modelli 3MF collegati e viene registrato sia per estensione sia per tipo di file, per maggiore compatibilità con Esplora file.
-- Le miniature STL riconoscono i file binari con dati extra in coda e campionano le facce per restare leggere.
+- Le miniature STL riconoscono i file binari anche se l'intestazione inizia con `solid`, ignorano i triangoli non validi e campionano le facce per restare leggere.
 
