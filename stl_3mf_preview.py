@@ -37,6 +37,10 @@ def child(parent: ET.Element, name: str) -> ET.Element | None:
     return next((element for element in parent if local_name(element.tag) == name), None)
 
 
+def attribute(element: ET.Element, name: str) -> str | None:
+    return next((value for key, value in element.attrib.items() if local_name(key) == name), None)
+
+
 def parse_stl(path: str) -> list[Triangle]:
     size = os.path.getsize(path)
     with open(path, "rb") as source:
@@ -129,76 +133,104 @@ def parse_3mf(path: str) -> tuple[list[Triangle], int]:
             model_name = next((name for name in names if name.lower().endswith(".model") and name.lower().startswith("3d/")), None)
         if model_name is None:
             raise ValueError("Nel file 3MF non trovo il modello 3D.")
-        root = ET.fromstring(archive.read(model_name))
+        def find_model_part(part_path: str | None) -> str:
+            if not part_path:
+                return model_name
+            normalized = posixpath.normpath(unquote(part_path).replace("\\", "/").lstrip("/"))
+            if normalized == ".." or normalized.startswith("../"):
+                return ""
+            return by_lower_name.get(normalized.lower(), "")
 
-    resources = child(root, "resources")
-    build = child(root, "build")
-    if resources is None:
-        raise ValueError("Il 3MF non contiene la sezione delle risorse.")
+        model_cache: dict[str, tuple[dict[str, dict], dict[str, list[str]]]] = {}
 
-    materials: dict[str, list[str]] = {}
-    objects: dict[str, dict] = {}
-    for resource in resources:
-        kind = local_name(resource.tag)
-        rid = resource.get("id", "")
-        if kind in ("basematerials", "colorgroup"):
-            colors = []
-            for entry in resource:
-                colors.append(hex_color(entry.get("displaycolor") or entry.get("color")))
-            materials[rid] = colors
-        elif kind == "object":
-            mesh = child(resource, "mesh")
-            comps = child(resource, "components")
-            vertices: list[tuple[float, float, float]] = []
-            faces: list[tuple[int, int, int, str, int]] = []
-            if mesh is not None:
-                vertex_list = child(mesh, "vertices")
-                triangle_list = child(mesh, "triangles")
-                if vertex_list is not None:
-                    vertices = [(float(v.get("x", "0")), float(v.get("y", "0")), float(v.get("z", "0"))) for v in vertex_list]
-                if triangle_list is not None:
-                    for tri in triangle_list:
-                        faces.append((int(tri.get("v1", "0")), int(tri.get("v2", "0")), int(tri.get("v3", "0")), tri.get("pid", ""), int(tri.get("p1", "0"))))
-            components = []
-            if comps is not None:
-                components = [(comp.get("objectid", ""), parse_transform(comp.get("transform"))) for comp in comps]
-            objects[rid] = {"vertices": vertices, "faces": faces, "components": components}
+        def load_model(part_name: str) -> tuple[dict[str, dict], dict[str, list[str]]]:
+            cache_key = part_name.lower()
+            if cache_key in model_cache:
+                return model_cache[cache_key]
+            root = ET.fromstring(archive.read(part_name))
+            resources = child(root, "resources")
+            materials: dict[str, list[str]] = {}
+            objects: dict[str, dict] = {}
+            if resources is not None:
+                for resource in resources:
+                    kind = local_name(resource.tag)
+                    rid = resource.get("id", "")
+                    if kind in ("basematerials", "colorgroup"):
+                        materials[rid] = [hex_color(attribute(entry, "displaycolor") or attribute(entry, "color")) for entry in resource]
+                    elif kind == "object":
+                        mesh = child(resource, "mesh")
+                        comps = child(resource, "components")
+                        vertices: list[tuple[float, float, float]] = []
+                        faces: list[tuple[int, int, int, str, int]] = []
+                        if mesh is not None:
+                            vertex_list = child(mesh, "vertices")
+                            triangle_list = child(mesh, "triangles")
+                            if vertex_list is not None:
+                                vertices = [(float(v.get("x", "0")), float(v.get("y", "0")), float(v.get("z", "0"))) for v in vertex_list]
+                            if triangle_list is not None:
+                                for tri in triangle_list:
+                                    faces.append((int(tri.get("v1", "0")), int(tri.get("v2", "0")), int(tri.get("v3", "0")), tri.get("pid", ""), int(tri.get("p1", "0"))))
+                        components = []
+                        if comps is not None:
+                            components = [
+                                (comp.get("objectid", ""), parse_transform(comp.get("transform")), attribute(comp, "path"))
+                                for comp in comps
+                            ]
+                        objects[rid] = {"vertices": vertices, "faces": faces, "components": components}
+            model_cache[cache_key] = (objects, materials)
+            return objects, materials
 
-    def expand(object_id: str, transform: tuple[float, ...], stack: tuple[str, ...] = ()) -> list[Triangle]:
-        if object_id in stack or object_id not in objects:
-            return []
-        obj = objects[object_id]
-        result: list[Triangle] = []
-        for i1, i2, i3, pid, material_index in obj["faces"]:
-            vertices = obj["vertices"]
-            if max(i1, i2, i3) >= len(vertices):
-                continue
-            color = DEFAULT_COLOR
-            colors = materials.get(pid, [])
-            if colors and material_index < len(colors):
-                color = colors[material_index]
-            result.append(Triangle(
-                apply_transform(vertices[i1], transform),
-                apply_transform(vertices[i2], transform),
-                apply_transform(vertices[i3], transform),
-                color,
-            ))
-        for child_id, child_transform in obj["components"]:
-            result.extend(expand(child_id, compose_transform(transform, child_transform), stack + (object_id,)))
-        return result
+        root_objects, _ = load_model(model_name)
+        root_xml = ET.fromstring(archive.read(model_name))
+        build = child(root_xml, "build")
+        build_items = [item for item in build if local_name(item.tag) == "item"] if build is not None else []
 
-    triangles: list[Triangle] = []
-    build_items = list(build) if build is not None else []
-    for item in build_items:
-        if local_name(item.tag) == "item":
-            triangles.extend(expand(item.get("objectid", ""), parse_transform(item.get("transform"))))
+        def expand(
+            object_id: str,
+            transform: tuple[float, ...],
+            part_name: str,
+            stack: tuple[tuple[str, str], ...] = (),
+        ) -> list[Triangle]:
+            if len(stack) >= 32:
+                return []
+            objects, materials = load_model(part_name)
+            key = (part_name.lower(), object_id)
+            if key in stack or object_id not in objects:
+                return []
+            obj = objects[object_id]
+            result: list[Triangle] = []
+            for i1, i2, i3, pid, material_index in obj["faces"]:
+                vertices = obj["vertices"]
+                if min(i1, i2, i3) < 0 or max(i1, i2, i3) >= len(vertices):
+                    continue
+                color = DEFAULT_COLOR
+                colors = materials.get(pid, [])
+                if colors and 0 <= material_index < len(colors):
+                    color = colors[material_index]
+                result.append(Triangle(
+                    apply_transform(vertices[i1], transform),
+                    apply_transform(vertices[i2], transform),
+                    apply_transform(vertices[i3], transform),
+                    color,
+                ))
+            for child_id, child_transform, child_path in obj["components"]:
+                target_model = find_model_part(child_path) if child_path else part_name
+                if target_model:
+                    result.extend(expand(child_id, compose_transform(transform, child_transform), target_model, stack + (key,)))
+            return result
+
+        triangles: list[Triangle] = []
+        for item in build_items:
+            item_model = find_model_part(attribute(item, "path")) if attribute(item, "path") else model_name
+            if item_model:
+                triangles.extend(expand(item.get("objectid", ""), parse_transform(item.get("transform")), item_model))
+        if not triangles:
+            for object_id, obj in root_objects.items():
+                if obj["faces"]:
+                    triangles.extend(expand(object_id, parse_transform(None), model_name))
     if not triangles:
-        for object_id, obj in objects.items():
-            if obj["faces"]:
-                triangles.extend(expand(object_id, parse_transform(None)))
-    if not triangles:
-        raise ValueError(f"Il modello 3D principale ({model_name}) non contiene triangoli leggibili.")
-    return triangles, len(build_items) if build_items else len(objects)
+        raise ValueError("Il file 3MF non contiene triangoli leggibili. Verifica che il pacchetto includa modelli collegati validi.")
+    return triangles, len(build_items) if build_items else len(root_objects)
 
 
 class PreviewApp:
@@ -324,8 +356,8 @@ class PreviewApp:
             self.file_label.config(text=os.path.basename(path))
             dimensions = self._dimensions()
             shown = len(self.draw_triangles)
-            suffix = f" � anteprima ridotta a {shown:,} facce" if shown < len(triangles) else ""
-            self.status.config(text=f"{ext[1:].upper()} � {len(triangles):,} triangoli � {parts} parti � dimensioni {dimensions[0]:.1f} � {dimensions[1]:.1f} � {dimensions[2]:.1f}{suffix}")
+            suffix = f" | anteprima ridotta a {shown:,} facce" if shown < len(triangles) else ""
+            self.status.config(text=f"{ext[1:].upper()} | {len(triangles):,} triangoli | {parts} parti | dimensioni {dimensions[0]:.1f} x {dimensions[1]:.1f} x {dimensions[2]:.1f}{suffix}")
             self.schedule_render()
         except Exception as exc:
             messagebox.showerror("Impossibile aprire il file", str(exc), parent=self.root)
