@@ -23,9 +23,10 @@ from OpenGL.GL import *
 from OpenGL.GLU import gluUnProject
 
 from stl_3mf_preview import parse_3mf, parse_stl
+from mesh_repair import inspect_mesh, repair_mesh, write_ascii_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.7"
+APP_VERSION = "1.0.8"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 
@@ -74,6 +75,19 @@ class GPUPreviewApp:
         self.measure_mode = False
         self.show_dimensions = False
         self.measure_points: list[np.ndarray] = []
+        self.sidebar_open = True
+        self.sidebar_width = 320
+        self.explorer_current_dir = ""
+        self.explorer_entries: list[tuple[str, str, bool]] = []
+        self.explorer_scroll = 0
+        self.explorer_search = ""
+        self.search_focused = False
+        self.explorer_loading = False
+        self.explorer_generation = 0
+        self.explorer_queue: queue.Queue[dict] = queue.Queue()
+        self.mesh_action_queue: queue.Queue[dict] = queue.Queue()
+        self.mesh_action_running = False
+        self.repaired_triangles = None
         self.update_queue: queue.Queue[dict] = queue.Queue()
         self.update_check_running = False
         self.update_available: str | None = None
@@ -87,6 +101,7 @@ class GPUPreviewApp:
         self.tk_root = tk.Tk()
         self.tk_root.withdraw()
         self._init_gl()
+        self._refresh_explorer("")
         self._start_update_check()
 
     def _init_gl(self) -> None:
@@ -110,7 +125,8 @@ class GPUPreviewApp:
         self._set_projection()
 
     def _set_projection(self) -> None:
-        aspect = max(self.width / max(self.height, 1), 0.1)
+        view_width = self.width - (self.sidebar_width if self.sidebar_open else 0)
+        aspect = max(view_width / max(self.height, 1), 0.1)
         glMatrixMode(GL_PROJECTION)
         glLoadIdentity()
         glOrtho(-1.35 * aspect, 1.35 * aspect, -1.35, 1.35, -8.0, 8.0)
@@ -126,6 +142,14 @@ class GPUPreviewApp:
             raise ValueError("Formato non supportato. Scegli STL o 3MF.")
         if not triangles:
             raise ValueError("Il modello non contiene facce leggibili.")
+
+        self.repaired_triangles = None
+        self._set_model_triangles(triangles, path, parts)
+
+    def _set_model_triangles(self, triangles, path: str, parts: int = 1) -> None:
+        if not triangles:
+            raise ValueError("Il modello non contiene facce leggibili.")
+        ext = os.path.splitext(path)[1].lower()
 
         # Keep every face; use the GPU depth buffer instead of dropping or sorting faces.
         faces = np.asarray([(t.a, t.b, t.c) for t in triangles], dtype=np.float32)
@@ -235,6 +259,295 @@ class GPUPreviewApp:
         except Exception as exc:
             messagebox.showerror("Impossibile aprire il file", str(exc), parent=self.tk_root)
 
+    def _start_mesh_action(self, action: str) -> None:
+        if not self.file_path:
+            self.status = "Apri prima un modello STL o 3MF"
+            return
+        if self.mesh_action_running:
+            return
+        self.mesh_action_running = True
+        self.status = "Controllo della mesh in corso..." if action == "inspect" else "Riparazione base in corso..."
+        path = self.file_path
+        current = self.repaired_triangles
+
+        def work() -> None:
+            try:
+                if current is not None:
+                    triangles = current
+                    parts = self.parts
+                elif path.lower().endswith(".stl"):
+                    triangles, parts = parse_stl(path), 1
+                else:
+                    triangles, parts = parse_3mf(path)
+                if len(triangles) > 200_000:
+                    raise ValueError("Il controllo automatico � limitato a 200.000 triangoli per contenere l'uso di memoria. Il file originale resta invariato.")
+                if action == "inspect":
+                    self.mesh_action_queue.put({"action": action, "path": path, "report": inspect_mesh(triangles)})
+                else:
+                    repaired, report = repair_mesh(triangles)
+                    self.mesh_action_queue.put({"action": action, "path": path, "triangles": repaired, "parts": parts, "report": report})
+            except Exception as exc:
+                self.mesh_action_queue.put({"action": action, "path": path, "error": str(exc)})
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _handle_mesh_action_results(self) -> None:
+        while True:
+            try:
+                result = self.mesh_action_queue.get_nowait()
+            except queue.Empty:
+                return
+            self.mesh_action_running = False
+            if result.get("path") and result["path"] != self.file_path:
+                continue
+            if result.get("error"):
+                self.status = "Controllo mesh non riuscito"
+                messagebox.showerror("Controllo mesh", result["error"], parent=self.tk_root)
+                continue
+            report = result["report"]
+            if result["action"] == "inspect":
+                self.status = "Controllo mesh completato"
+                details = (
+                    f"Triangoli: {report['triangles']:,}\n"
+                    f"Triangoli degeneri: {report['degenerate']:,}\n"
+                    f"Facce duplicate: {report['duplicate']:,}\n"
+                    f"Bordi aperti: {report['boundary_edges']:,}\n"
+                    f"Bordi non-manifold: {report['non_manifold_edges']:,}\n"
+                    f"Conflitti di orientamento: {report['winding_conflicts']:,}\n\n"
+                )
+                if report["needs_repair"]:
+                    details += "La mesh presenta problemi rilevabili. Usa Ripara per rimuovere degeneri e duplicati, uniformare l'orientamento e chiudere piccoli fori planari convessi. Le aperture pi� complesse restano segnalate per evitare modifiche geometriche incerte."
+                else:
+                    details += "Non ho trovato difetti topologici comuni."
+                messagebox.showinfo("Controllo mesh", details, parent=self.tk_root)
+            else:
+                repaired = result["triangles"]
+                self.repaired_triangles = repaired
+                self._set_model_triangles(repaired, self.file_path, result["parts"])
+                self.status = (
+                    f"Riparata: rimossi {report['removed_degenerate']} degeneri, "
+                    f"{report['removed_duplicate']} duplicati; chiusi {report['filled_holes']} fori"
+                )
+                remaining = report["boundary_edges"]
+                message = (
+                    "Riparazione base completata.\n\n"
+                    f"Facce rimosse: {report['removed_degenerate'] + report['removed_duplicate']:,}\n"
+                    f"Facce riorientate: {report['reoriented_faces']:,}\n"
+                    f"Piccoli fori piani chiusi: {report['filled_holes']:,}\n"
+                    f"Bordi aperti rimasti: {remaining:,}\n\n"
+                    "Sono stati chiusi solo piccoli fori planari convessi; quelli ambigui restano segnalati. La riparazione non modifica ancora il file su disco. Premi Salva come STL per esportare la mesh riparata."
+                )
+                if self.file_path.lower().endswith(".3mf"):
+                    message += "\n\nL'esportazione STL appiattisce il progetto e non mantiene parti o colori 3MF."
+                messagebox.showinfo("Riparazione mesh", message, parent=self.tk_root)
+
+    def _save_repaired_model(self) -> None:
+        if self.repaired_triangles is None:
+            self.status = "Ripara prima la mesh per poter salvare una copia riparata"
+            messagebox.showinfo("Salva modello", self.status, parent=self.tk_root)
+            return
+        base = os.path.splitext(os.path.basename(self.file_path))[0] or "modello"
+        path = filedialog.asksaveasfilename(
+            parent=self.tk_root,
+            title="Salva mesh riparata",
+            initialfile=f"{base}_riparato.stl",
+            defaultextension=".stl",
+            filetypes=[("STL", "*.stl")],
+        )
+        if not path:
+            return
+        try:
+            write_ascii_stl(path, self.repaired_triangles, os.path.splitext(os.path.basename(path))[0])
+            self.status = f"Mesh riparata salvata: {os.path.basename(path)}"
+            self.file_path = path
+            self._refresh_explorer(os.path.dirname(path))
+        except Exception as exc:
+            messagebox.showerror("Salvataggio non riuscito", str(exc), parent=self.tk_root)
+
+    def _refresh_explorer(self, path: str | None = None) -> None:
+        if path is not None:
+            self.explorer_current_dir = path
+        self.explorer_generation += 1
+        generation = self.explorer_generation
+        target = self.explorer_current_dir
+        self.explorer_loading = True
+        self.explorer_scroll = 0
+
+        def scan() -> None:
+            entries: list[tuple[str, str, bool]] = []
+            error = ""
+            try:
+                if not target:
+                    if os.name == "nt":
+                        mask = ctypes.windll.kernel32.GetLogicalDrives()
+                        entries = [(f"Disco {chr(65 + i)}:", f"{chr(65 + i)}:\\", True)
+                                   for i in range(26) if mask & (1 << i)]
+                    else:
+                        entries = [("Computer", os.path.abspath(os.sep), True)]
+                else:
+                    with os.scandir(target) as iterator:
+                        for item in iterator:
+                            if item.name.startswith(".") or item.name in ("$RECYCLE.BIN", "System Volume Information"):
+                                continue
+                            try:
+                                is_dir = item.is_dir(follow_symlinks=True)
+                            except OSError:
+                                continue
+                            if is_dir or item.name.lower().endswith((".stl", ".3mf")):
+                                entries.append((item.name, item.path, is_dir))
+                    entries.sort(key=lambda row: (not row[2], row[0].casefold()))
+            except (OSError, PermissionError) as exc:
+                error = str(exc)
+            self.explorer_queue.put({"generation": generation, "entries": entries, "error": error})
+
+        threading.Thread(target=scan, daemon=True).start()
+
+    def _handle_explorer_results(self) -> None:
+        while True:
+            try:
+                result = self.explorer_queue.get_nowait()
+            except queue.Empty:
+                return
+            if result["generation"] != self.explorer_generation:
+                continue
+            self.explorer_loading = False
+            self.explorer_entries = result["entries"]
+            if result["error"]:
+                self.status = "Cartella non accessibile: " + result["error"][:100]
+
+    def _panel_button(self, x: int, y: int, width: int, height: int, label: str,
+                      active: bool = False, primary: bool = False) -> None:
+        hovered = x <= self.mouse_pos[0] < x + width and y <= self.mouse_pos[1] < y + height
+        fill = (0.10, 0.39, 0.36, 1.0) if primary and hovered else (0.08, 0.31, 0.30, 1.0) if primary else (
+            (0.15, 0.25, 0.29, 1.0) if hovered or active else (0.10, 0.15, 0.19, 1.0))
+        border = (0.22, 0.70, 0.64, 1.0) if active or primary else (0.25, 0.34, 0.39, 1.0)
+        self._rounded_rect(x, y, width, height, 7, fill, border)
+        rendered = self.small_font.render(label, True, (225, 238, 240))
+        self._draw_text(label, (x + (width - rendered.get_width()) // 2, y + (height - rendered.get_height()) // 2),
+                        (225, 238, 240), self.small_font)
+
+    def _draw_sidebar(self) -> None:
+        panel_x = self.width - self.sidebar_width
+        self._rect_top(panel_x, 58, self.sidebar_width, self.height - 100, (0.055, 0.075, 0.095, 0.98))
+        self._rect_top(panel_x, 58, 1, self.height - 100, (0.18, 0.31, 0.35, 1.0))
+        self._draw_text("Esplora file", (panel_x + 16, 68), (232, 242, 245), self.brand_font)
+        self._panel_button(panel_x + self.sidebar_width - 44, 64, 30, 28, "�")
+        self._draw_text("MODELLO", (panel_x + 14, 101), (122, 169, 180), self.small_font)
+        actions = (("Controlla", 14), ("Ripara", 111), ("Salva", 208))
+        for label, offset in actions:
+            self._panel_button(panel_x + offset, 119, 88, 30, label,
+                               active=(label == "Salva" and self.repaired_triangles is not None),
+                               primary=(label == "Ripara"))
+        search_fill = (0.09, 0.14, 0.18, 1.0) if self.search_focused else (0.07, 0.11, 0.14, 1.0)
+        self._rounded_rect(panel_x + 12, 158, self.sidebar_width - 24, 32, 7,
+                           search_fill, (0.20, 0.40, 0.43, 1.0) if self.search_focused else (0.20, 0.29, 0.34, 1.0))
+        query = self.explorer_search or "Cerca file STL o 3MF..."
+        color = (226, 238, 242) if self.explorer_search else (123, 151, 164)
+        shown_query = query[:36] + ("." if len(query) > 36 else "")
+        self._draw_text(shown_query, (panel_x + 22, 167), color, self.small_font)
+        self._panel_button(panel_x + 12, 198, 92, 26, "Questo PC", active=not self.explorer_current_dir)
+        if self.explorer_current_dir:
+            self._panel_button(panel_x + 111, 198, 32, 26, "")
+            path_label = self.explorer_current_dir
+        else:
+            path_label = "Unit� disponibili"
+        available = max(6, (self.sidebar_width - 168) // 7)
+        if len(path_label) > available:
+            path_label = "." + path_label[-(available - 1):]
+        self._draw_text(path_label, (panel_x + 151, 205), (145, 169, 180), self.small_font)
+        visible = [entry for entry in self.explorer_entries if not self.explorer_search or self.explorer_search.casefold() in entry[0].casefold()]
+        list_top, row_height = 232, 27
+        list_bottom = self.height - 52
+        max_rows = max(0, (list_bottom - list_top) // row_height)
+        if self.explorer_loading:
+            self._draw_text("Lettura cartella...", (panel_x + 16, list_top + 9), (145, 169, 180), self.small_font)
+        elif not visible:
+            self._draw_text("Nessun file o cartella", (panel_x + 16, list_top + 9), (145, 169, 180), self.small_font)
+        else:
+            rows = visible[self.explorer_scroll:self.explorer_scroll + max_rows]
+            for index, (name, _, is_dir) in enumerate(rows):
+                y = list_top + index * row_height
+                hovered = panel_x + 8 <= self.mouse_pos[0] < self.width - 8 and y <= self.mouse_pos[1] < y + row_height
+                if hovered:
+                    self._rect_top(panel_x + 8, y, self.sidebar_width - 16, row_height, (0.12, 0.20, 0.24, 1.0))
+                marker = "?" if is_dir else "�"
+                color = (127, 210, 192) if is_dir else (190, 207, 216)
+                label = name[:34] + ("." if len(name) > 34 else "")
+                self._draw_text(f"{marker}  {label}", (panel_x + 18, y + 7), color, self.small_font)
+            if len(visible) > max_rows and max_rows > 0:
+                self._draw_text(f"{self.explorer_scroll + 1}-{min(self.explorer_scroll + max_rows, len(visible))} di {len(visible)}",
+                                (panel_x + 16, list_bottom - 15), (114, 142, 154), self.small_font)
+
+    def _sidebar_click(self, position: tuple[int, int]) -> bool:
+        if not self.sidebar_open:
+            if self.width - 92 <= position[0] <= self.width - 12 and 62 <= position[1] <= 96:
+                self.sidebar_open = True
+                self.search_focused = False
+                self._refresh_explorer()
+                return True
+            return False
+        x, y = position
+        if y < 58:
+            if self.search_focused:
+                self.search_focused = False
+                pygame.key.stop_text_input()
+            return False
+        panel_x = self.width - self.sidebar_width
+        if x < panel_x:
+            if self.search_focused:
+                self.search_focused = False
+                pygame.key.stop_text_input()
+            return False
+        if not 158 <= y <= 190 and self.search_focused:
+            self.search_focused = False
+            pygame.key.stop_text_input()
+        if 64 <= y <= 92 and x >= self.width - 54:
+            self.sidebar_open = False
+            self.search_focused = False
+            pygame.key.stop_text_input()
+        elif 119 <= y <= 149:
+            if panel_x + 14 <= x < panel_x + 102:
+                self._start_mesh_action("inspect")
+            elif panel_x + 111 <= x < panel_x + 199:
+                self._start_mesh_action("repair")
+            elif panel_x + 208 <= x < panel_x + 296:
+                self._save_repaired_model()
+        elif 158 <= y <= 190:
+            self.search_focused = True
+            pygame.key.start_text_input()
+        elif 198 <= y <= 224:
+            if panel_x + 12 <= x < panel_x + 104:
+                self.explorer_search = ""
+                self.search_focused = False
+                pygame.key.stop_text_input()
+                self._refresh_explorer("")
+            elif panel_x + 111 <= x < panel_x + 143 and self.explorer_current_dir:
+                parent = os.path.dirname(os.path.normpath(self.explorer_current_dir))
+                if parent == self.explorer_current_dir or (os.name == "nt" and len(parent) == 2):
+                    parent = ""
+                self._refresh_explorer(parent)
+        elif y >= 232:
+            visible = [entry for entry in self.explorer_entries if not self.explorer_search or self.explorer_search.casefold() in entry[0].casefold()]
+            index = self.explorer_scroll + (y - 232) // 27
+            if 0 <= index < len(visible):
+                _, path, is_dir = visible[index]
+                if is_dir:
+                    self.explorer_search = ""
+                    self.search_focused = False
+                    pygame.key.stop_text_input()
+                    self._refresh_explorer(path)
+                else:
+                    try:
+                        self._load_model(path)
+                    except Exception as exc:
+                        messagebox.showerror("Impossibile aprire il file", str(exc), parent=self.tk_root)
+        return True
+
+    def _sidebar_scroll(self, amount: int) -> None:
+        visible = [entry for entry in self.explorer_entries if not self.explorer_search or self.explorer_search.casefold() in entry[0].casefold()]
+        row_count = max(1, (self.height - 284) // 27)
+        self.explorer_scroll = max(0, min(max(0, len(visible) - row_count), self.explorer_scroll - amount))
+
     def _draw_text(self, text: str, pos: tuple[int, int], color: tuple[int, int, int], font: pygame.font.Font) -> None:
         surface = font.render(text, True, color)
         data = pygame.image.tostring(surface, "RGBA", True)
@@ -306,6 +619,7 @@ class GPUPreviewApp:
         self._draw_text(label, (tx, ty), text_color, self.small_font)
 
     def _draw_overlay(self) -> None:
+        glViewport(0, 0, self.width, self.height)
         glDisable(GL_LIGHTING)
         glDisable(GL_DEPTH_TEST)
         glEnable(GL_BLEND)
@@ -335,6 +649,8 @@ class GPUPreviewApp:
                      bool(self.update_available), update=bool(self.update_available))
         self._draw_text(APP_NAME, (18, 16), (238, 246, 250), self.brand_font)
         self._draw_text("STL  �  3MF", (18, 36), (125, 160, 174), self.small_font)
+        if not self.sidebar_open:
+            self._panel_button(self.width - 92, 63, 80, 31, "File  >", primary=True)
         self._draw_text(self.status[:max(20, self.width // 9)], (18, self.height - 28), (174, 190, 204), self.small_font)
         if self.surface_colors and self.triangle_count:
             lx = max(270, self.width - 205)
@@ -362,6 +678,8 @@ class GPUPreviewApp:
             prompt = "Clicca due o pi� punti sul modello; premi Azzera per ricominciare" if self.measure_points else "Clicca un punto visibile del modello, poi il secondo punto"
             self._rect_top(16, 188, 440, 32, (0.08, 0.22, 0.22, 0.94))
             self._draw_text(prompt, (28, 197), (150, 238, 221), self.small_font)
+        if self.sidebar_open:
+            self._draw_sidebar()
         glPopMatrix()
         glMatrixMode(GL_PROJECTION)
         glPopMatrix()
@@ -371,8 +689,10 @@ class GPUPreviewApp:
         glEnable(GL_LIGHTING)
 
     def _render(self) -> None:
+        view_width = self.width - (self.sidebar_width if self.sidebar_open else 0)
         glViewport(0, 0, self.width, self.height)
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+        glViewport(0, 0, view_width, self.height)
         self._set_projection()
         glLoadIdentity()
         glScalef(self.zoom, self.zoom, self.zoom)
@@ -414,6 +734,8 @@ class GPUPreviewApp:
         if not self.vbo:
             return
         px, py = pos
+        if self.sidebar_open and px >= self.width - self.sidebar_width:
+            return
         if self.show_dimensions and 16 <= px <= 251 and 70 <= py <= 178:
             return
         if self.measure_mode and 16 <= px <= 456 and 188 <= py <= 220:
@@ -436,7 +758,8 @@ class GPUPreviewApp:
 
     def _render_no_flip(self) -> None:
         """Draw one frame without swapping buffers, for reliable depth picking."""
-        glViewport(0, 0, self.width, self.height)
+        view_width = self.width - (self.sidebar_width if self.sidebar_open else 0)
+        glViewport(0, 0, view_width, self.height)
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         self._set_projection()
         glLoadIdentity()
@@ -649,12 +972,17 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
             self.width, self.height = pygame.display.get_window_size()
             self.mouse_pos = pygame.mouse.get_pos()
             self._handle_update_results()
+            self._handle_explorer_results()
+            self._handle_mesh_action_results()
             if self.restart_for_update:
                 running = False
                 continue
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     running = False
+                elif event.type == pygame.TEXTINPUT and self.search_focused:
+                    self.explorer_search = (self.explorer_search + event.text)[:120]
+                    self.explorer_scroll = 0
                 elif event.type == pygame.DROPFILE:
                     try:
                         self._load_model(event.file)
@@ -663,9 +991,20 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                 elif event.type == pygame.VIDEORESIZE:
                     self.width, self.height = event.size
                 elif event.type == pygame.KEYDOWN:
-                    if event.key == pygame.K_ESCAPE:
+                    if self.search_focused and event.key == pygame.K_ESCAPE:
+                        self.search_focused = False
+                        pygame.key.stop_text_input()
+                    elif self.search_focused and event.key == pygame.K_BACKSPACE:
+                        self.explorer_search = self.explorer_search[:-1]
+                        self.explorer_scroll = 0
+                    elif self.search_focused and event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                        self.search_focused = False
+                        pygame.key.stop_text_input()
+                    elif self.search_focused:
+                        continue
+                    elif event.key == pygame.K_ESCAPE:
                         running = False
-                    elif event.key == pygame.K_o or (event.key == pygame.K_o and event.mod & pygame.KMOD_CTRL):
+                    elif event.key == pygame.K_o:
                         self._open_file()
                     elif event.key == pygame.K_f:
                         self.zoom = 1.0
@@ -679,9 +1018,17 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                         self.show_dimensions = not self.show_dimensions
                     elif event.key == pygame.K_a:
                         self.measure_points.clear()
+                    elif event.key == pygame.K_c:
+                        self._start_mesh_action("inspect")
+                    elif event.key == pygame.K_r:
+                        self._start_mesh_action("repair")
+                    elif event.key == pygame.K_s:
+                        self._save_repaired_model()
                 elif event.type == pygame.MOUSEBUTTONDOWN:
                     if event.button == 1:
-                        if event.pos[1] < 58:
+                        if self._sidebar_click(event.pos):
+                            pass
+                        elif event.pos[1] < 58:
                             self._toolbar_click(event.pos[0])
                         elif self.measure_mode:
                             self._pick_point(event.pos)
@@ -702,7 +1049,11 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                 elif event.type == pygame.MOUSEMOTION:
                     self.mouse_pos = event.pos
                 elif event.type == pygame.MOUSEWHEEL:
-                    self.zoom = min(20.0, max(0.08, self.zoom * (1.12 ** event.y)))
+                    mouse_x, mouse_y = getattr(event, "pos", pygame.mouse.get_pos())
+                    if self.sidebar_open and mouse_x >= self.width - self.sidebar_width:
+                        self._sidebar_scroll(event.y)
+                    else:
+                        self.zoom = min(20.0, max(0.08, self.zoom * (1.12 ** event.y)))
             self._render()
             self.clock.tick(90)
         if self.vbo:
