@@ -457,7 +457,14 @@ class PreviewApp:
 
 def main() -> None:
     from meshview_gpu import GPUPreviewApp
-    GPUPreviewApp().run()
+    app = GPUPreviewApp()
+    initial_file = next((arg for arg in sys.argv[1:] if os.path.splitext(arg)[1].lower() in (".stl", ".3mf")), None)
+    if initial_file:
+        try:
+            app._load_model(os.path.abspath(initial_file))
+        except Exception as exc:
+            messagebox.showerror("Impossibile aprire il file", str(exc), parent=app.tk_root)
+    app.run()
 
 
 if __name__ == "__main__":
