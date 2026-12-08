@@ -106,15 +106,13 @@ namespace PrintView3D.Thumbnail
         {
             if (data.Length >= 4 && data[0] == 0x50 && data[1] == 0x4b)
                 return Read3mf(data);
-            if (LooksLikeAsciiStl(data))
-                return ReadAsciiStl(data);
+
+            // Binary STL may legally start with "solid"; use its length/count
+            // structure before checking for ASCII text.
             if (data.Length >= 84)
             {
                 uint triangleCount = BitConverter.ToUInt32(data, 80);
                 long binaryLength = 84L + triangleCount * 50L;
-                // Some STL writers append color/custom metadata after the
-                // triangles. The count in the 80-byte header remains valid;
-                // requiring an exact file length incorrectly rejects these.
                 if (triangleCount > 0 && binaryLength <= data.Length)
                     return ReadBinaryStl(data, (int)triangleCount);
             }
@@ -133,14 +131,25 @@ namespace PrintView3D.Thumbnail
 
         private static List<Tri> ReadBinaryStl(byte[] data, int count)
         {
-            int sampleStep = Math.Max(1, count / 8000);
-            var result = new List<Tri>(Math.Min(count, 8001));
+            int sampleStep = Math.Max(1, (count + 7999) / 8000);
+            var result = new List<Tri>(Math.Min(count, 8000));
             for (int i = 0, offset = 84; i < count; i++, offset += 50)
             {
                 if (i % sampleStep != 0) continue;
-                result.Add(new Tri(ReadVec(data, offset + 12), ReadVec(data, offset + 24), ReadVec(data, offset + 36)));
+                V3 a = ReadVec(data, offset + 12);
+                V3 b = ReadVec(data, offset + 24);
+                V3 c = ReadVec(data, offset + 36);
+                if (Finite(a) && Finite(b) && Finite(c))
+                    result.Add(new Tri(a, b, c));
             }
             return result;
+        }
+
+        private static bool Finite(V3 p)
+        {
+            return !double.IsNaN(p.X) && !double.IsInfinity(p.X)
+                && !double.IsNaN(p.Y) && !double.IsInfinity(p.Y)
+                && !double.IsNaN(p.Z) && !double.IsInfinity(p.Z);
         }
 
         private static V3 ReadVec(byte[] data, int offset) { return new V3(BitConverter.ToSingle(data, offset), BitConverter.ToSingle(data, offset + 4), BitConverter.ToSingle(data, offset + 8)); }
@@ -150,7 +159,7 @@ namespace PrintView3D.Thumbnail
             string text = Encoding.UTF8.GetString(data);
             var vertices = VertexPattern.Matches(text);
             int triangleCount = vertices.Count / 3;
-            int sampleStep = Math.Max(1, triangleCount / 8000);
+            int sampleStep = Math.Max(1, (triangleCount + 7999) / 8000);
             var result = new List<Tri>(Math.Min(triangleCount, 8001));
             for (int i = 0; i + 2 < vertices.Count; i += 3 * sampleStep)
                 result.Add(new Tri(ParseVec(vertices[i]), ParseVec(vertices[i + 1]), ParseVec(vertices[i + 2])));
