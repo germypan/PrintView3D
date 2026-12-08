@@ -76,7 +76,9 @@ def register_file_types(target: Path) -> None:
         set_user_registry_value(prog_id, "", f"{APP_NAME} {extension.upper()} model")
         set_user_registry_value(prog_id + r"\DefaultIcon", "", f'"{target_text}",0')
         set_user_registry_value(prog_id + r"\shell\open\command", "", f'"{target_text}" "%1"')
+        set_user_registry_value(prog_id + rf"\ShellEx\{THUMBNAIL_HANDLER}", "", THUMBNAIL_CLSID)
         set_user_registry_value(extension + rf"\ShellEx\{THUMBNAIL_HANDLER}", "", THUMBNAIL_CLSID)
+        set_user_registry_value(rf"SystemFileAssociations\{extension}\ShellEx\{THUMBNAIL_HANDLER}", "", THUMBNAIL_CLSID)
         # Give Windows a real fallback icon even when another app remains the
         # default handler. Explorer will use the rendered model thumbnail when
         # available and this app icon when thumbnails are disabled/unavailable.
