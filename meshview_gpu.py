@@ -1,4 +1,4 @@
-"""GPU accelerated full mesh viewer used by MeshView."""
+"""GPU accelerated full mesh viewer used by PrintView3D."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from OpenGL.GLU import gluUnProject
 from stl_3mf_preview import parse_3mf, parse_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 
@@ -43,6 +43,7 @@ class GPUPreviewApp:
         self.clock = pygame.time.Clock()
         self.font = pygame.font.SysFont("Segoe UI", 15)
         self.small_font = pygame.font.SysFont("Segoe UI", 12)
+        self.brand_font = pygame.font.SysFont("Segoe UI", 15, bold=True)
         self.triangle_count = 0
         self.parts = 0
         self.dimensions = (0.0, 0.0, 0.0)
@@ -51,6 +52,7 @@ class GPUPreviewApp:
         self.vbo = 0
         self.yaw, self.pitch, self.zoom = -37.0, 26.0, 1.0
         self.dragging = False
+        self.mouse_pos = (0, 0)
         self.measure_mode = False
         self.show_dimensions = False
         self.measure_points: list[np.ndarray] = []
@@ -78,8 +80,11 @@ class GPUPreviewApp:
         glShadeModel(GL_SMOOTH)
         glEnable(GL_NORMALIZE)
         glLightfv(GL_LIGHT0, GL_POSITION, (0.35, 0.65, 1.0, 0.0))
-        glLightfv(GL_LIGHT0, GL_DIFFUSE, (0.95, 0.97, 1.0, 1.0))
-        glLightfv(GL_LIGHT0, GL_AMBIENT, (0.32, 0.34, 0.38, 1.0))
+        glLightModelfv(GL_LIGHT_MODEL_AMBIENT, (0.10, 0.11, 0.13, 1.0))
+        glLightfv(GL_LIGHT0, GL_DIFFUSE, (0.78, 0.81, 0.86, 1.0))
+        glLightfv(GL_LIGHT0, GL_AMBIENT, (0.18, 0.19, 0.22, 1.0))
+        glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, (0.0, 0.0, 0.0, 1.0))
+        glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, 0.0)
         self._set_projection()
 
     def _set_projection(self) -> None:
@@ -178,9 +183,61 @@ class GPUPreviewApp:
         glVertex2f(x + width, bottom + height); glVertex2f(x, bottom + height)
         glEnd()
 
-    def _button(self, x: int, width: int, label: str, active: bool = False) -> None:
-        self._rect_top(x, 12, width, 34, (0.16, 0.34, 0.34, 1.0) if active else (0.16, 0.20, 0.25, 1.0))
-        self._draw_text(label, (x + 11, 21), (115, 235, 216) if active else (218, 228, 237), self.small_font)
+    def _rounded_rect(self, x: int, y: int, width: int, height: int, radius: int,
+                      fill: tuple[float, float, float, float],
+                      border: tuple[float, float, float, float]) -> None:
+        corners = (
+            (x + width - radius, y + radius, -90, 0),
+            (x + width - radius, y + height - radius, 0, 90),
+            (x + radius, y + height - radius, 90, 180),
+            (x + radius, y + radius, 180, 270),
+        )
+        vertices: list[tuple[float, float]] = []
+        for cx, cy, start, end in corners:
+            for step in range(7):
+                angle = math.radians(start + (end - start) * step / 6)
+                px = cx + math.cos(angle) * radius
+                py = cy + math.sin(angle) * radius
+                vertices.append((px, self.height - py))
+        glColor4f(*fill)
+        glBegin(GL_TRIANGLE_FAN)
+        glVertex2f(x + width / 2, self.height - (y + height / 2))
+        for vertex in vertices:
+            glVertex2f(*vertex)
+        glVertex2f(*vertices[0])
+        glEnd()
+        glColor4f(*border)
+        glLineWidth(1.0)
+        glBegin(GL_LINE_LOOP)
+        for vertex in vertices:
+            glVertex2f(*vertex)
+        glEnd()
+
+    def _button(self, x: int, width: int, label: str, active: bool = False,
+                primary: bool = False, update: bool = False) -> None:
+        y, height = 11, 36
+        hovered = x <= self.mouse_pos[0] < x + width and y <= self.mouse_pos[1] < y + height
+        if primary:
+            fill = (0.32, 0.82, 0.73, 1.0) if hovered else (0.25, 0.72, 0.64, 1.0)
+            border = (0.57, 0.96, 0.88, 1.0)
+            text_color = (10, 34, 35)
+        elif update:
+            fill = (0.40, 0.31, 0.15, 1.0) if hovered else (0.30, 0.24, 0.13, 1.0)
+            border = (0.86, 0.67, 0.30, 1.0)
+            text_color = (255, 224, 159)
+        elif active:
+            fill = (0.09, 0.29, 0.29, 1.0) if not hovered else (0.11, 0.37, 0.35, 1.0)
+            border = (0.25, 0.72, 0.64, 1.0)
+            text_color = (145, 245, 220)
+        else:
+            fill = (0.12, 0.17, 0.22, 1.0) if not hovered else (0.18, 0.25, 0.31, 1.0)
+            border = (0.22, 0.30, 0.36, 1.0) if not hovered else (0.33, 0.55, 0.58, 1.0)
+            text_color = (215, 226, 236)
+        self._rounded_rect(x, y, width, height, 9, fill, border)
+        text_surface = self.small_font.render(label, True, text_color)
+        tx = x + (width - text_surface.get_width()) // 2
+        ty = y + (height - text_surface.get_height()) // 2
+        self._draw_text(label, (tx, ty), text_color, self.small_font)
 
     def _draw_overlay(self) -> None:
         glDisable(GL_LIGHTING)
@@ -200,16 +257,17 @@ class GPUPreviewApp:
         glVertex2f(self.width, self.height); glVertex2f(0, self.height)
         glVertex2f(0, 0); glVertex2f(self.width, 0); glVertex2f(self.width, 42); glVertex2f(0, 42)
         glEnd()
-        self._button(194, 76, "Apri")
-        self._button(278, 82, "Adatta")
-        self._button(368, 94, "Isometrica")
-        self._button(470, 90, "Frontale")
-        self._button(568, 112, "Dimensioni", self.show_dimensions)
-        self._button(688, 88, "Misura", self.measure_mode)
-        self._button(784, 92, "Azzera", bool(self.measure_points))
-        self._button(884, 146, f"v{self.update_available} pronta" if self.update_available else "Aggiornamenti", bool(self.update_available))
-        self._draw_text(APP_NAME.upper(), (18, 15), (238, 246, 250), self.font)
-        self._draw_text("STL  |  3MF", (155, 18), (125, 160, 174), self.small_font)
+        self._button(170, 88, "Apri modello", primary=True)
+        self._button(266, 84, "Adatta")
+        self._button(358, 102, "Isometrica")
+        self._button(468, 96, "Frontale")
+        self._button(572, 118, "Dimensioni", self.show_dimensions)
+        self._button(698, 86, "Misura", self.measure_mode)
+        self._button(792, 88, "Azzera", bool(self.measure_points))
+        self._button(888, 146, f"v{self.update_available} pronta" if self.update_available else "Aggiornamenti",
+                     bool(self.update_available), update=bool(self.update_available))
+        self._draw_text(APP_NAME, (18, 16), (238, 246, 250), self.brand_font)
+        self._draw_text("STL  �  3MF", (18, 36), (125, 160, 174), self.small_font)
         self._draw_text(self.status[:max(20, self.width // 9)], (18, self.height - 28), (174, 190, 204), self.small_font)
         if self.show_dimensions and self.triangle_count:
             self._rect_top(16, 70, 235, 108, (0.08, 0.11, 0.14, 0.94))
@@ -322,22 +380,22 @@ class GPUPreviewApp:
         self.status = f"Misura {len(self.measure_points)} punti | Totale: {total:.2f} mm | Tratti: {segment_text} mm"
 
     def _toolbar_click(self, x: int) -> bool:
-        if 194 <= x < 270:
+        if 170 <= x < 258:
             self._open_file()
-        elif 278 <= x < 360:
+        elif 266 <= x < 350:
             self.zoom = 1.0
-        elif 368 <= x < 462:
+        elif 358 <= x < 460:
             self.yaw, self.pitch, self.zoom = -37.0, 26.0, 1.0
-        elif 470 <= x < 560:
+        elif 468 <= x < 564:
             self.yaw, self.pitch, self.zoom = 0.0, 0.0, 1.0
-        elif 568 <= x < 680:
+        elif 572 <= x < 690:
             self.show_dimensions = not self.show_dimensions
-        elif 688 <= x < 776:
+        elif 698 <= x < 784:
             self.measure_mode = not self.measure_mode
-        elif 784 <= x < 876:
+        elif 792 <= x < 880:
             self.measure_points.clear()
             self.status = f"{os.path.splitext(self.file_path)[1][1:].upper()}  |  {self.triangle_count:,} facce complete  |  {self.parts} parti" if self.file_path else "Nessuna misura"
-        elif 884 <= x < 1030:
+        elif 888 <= x < 1034:
             if self.update_available:
                 webbrowser.open(self.update_url)
             else:
@@ -400,6 +458,7 @@ class GPUPreviewApp:
         running = True
         while running:
             self.width, self.height = pygame.display.get_window_size()
+            self.mouse_pos = pygame.mouse.get_pos()
             self._handle_update_results()
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
@@ -443,6 +502,8 @@ class GPUPreviewApp:
                     self.yaw += dx * 0.45
                     self.pitch = max(-89.0, min(89.0, self.pitch + dy * 0.45))
                     self.last_mouse = event.pos
+                elif event.type == pygame.MOUSEMOTION:
+                    self.mouse_pos = event.pos
                 elif event.type == pygame.MOUSEWHEEL:
                     self.zoom = min(20.0, max(0.08, self.zoom * (1.12 ** event.y)))
             self._render()
