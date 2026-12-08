@@ -22,17 +22,23 @@ jobs:
       - name: Install build dependencies
         run: python -m pip install -r requirements.txt pyinstaller
 
+      - name: Build Explorer thumbnail provider
+        run: dotnet build thumbnail/PrintView3D.Thumbnail.csproj --configuration Release --output dist/thumbnail
+
       - name: Build portable app
         run: >-
           python -m PyInstaller --noconfirm --onefile --windowed
-          --name PrintView3D --hidden-import=meshview_gpu
+          --name PrintView3D --icon=assets/printview3d.ico
+          --add-data "assets/printview3d.png;assets" --hidden-import=meshview_gpu
           --exclude-module pygame.tests --exclude-module pygame.examples
           --exclude-module pygame.docs stl_3mf_preview.py
 
       - name: Build installer
         run: >-
           python -m PyInstaller --noconfirm --onefile --windowed
-          --name PrintView3D-Setup --add-data "dist/PrintView3D.exe;."
+          --name PrintView3D-Setup --icon=assets/printview3d.ico
+          --add-data "dist/PrintView3D.exe;."
+          --add-data "dist/thumbnail/PrintView3D.Thumbnail.dll;."
           setup_printview3d.py
 
       - name: Attach downloads to release
