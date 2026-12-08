@@ -25,9 +25,14 @@ from OpenGL.GLU import gluUnProject
 from stl_3mf_preview import parse_3mf, parse_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.5"
+APP_VERSION = "1.0.6"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
+
+
+def resource_path(relative_path: str) -> str:
+    bundle_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(bundle_dir, relative_path)
 
 
 class GPUPreviewApp:
@@ -44,6 +49,10 @@ class GPUPreviewApp:
             pass
         self.width, self.height = 1120, 760
         pygame.display.set_mode((self.width, self.height), pygame.OPENGL | pygame.DOUBLEBUF | pygame.RESIZABLE)
+        try:
+            pygame.display.set_icon(pygame.image.load(resource_path(os.path.join("assets", "printview3d.png"))))
+        except (pygame.error, OSError):
+            pass
         pygame.display.set_caption(f"{APP_NAME} | STL e 3MF")
         self.clock = pygame.time.Clock()
         self.font = pygame.font.SysFont("Segoe UI", 15)
@@ -646,6 +655,11 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     running = False
+                elif event.type == pygame.DROPFILE:
+                    try:
+                        self._load_model(event.file)
+                    except Exception as exc:
+                        messagebox.showerror("Impossibile aprire il file", str(exc), parent=self.tk_root)
                 elif event.type == pygame.VIDEORESIZE:
                     self.width, self.height = event.size
                 elif event.type == pygame.KEYDOWN:
