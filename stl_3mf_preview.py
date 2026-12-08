@@ -1,0 +1,438 @@
+"""Lightweight STL/3MF previewer for Windows. Uses only Python's standard library."""
+
+from __future__ import annotations
+
+import math
+import os
+import re
+import struct
+import sys
+import zipfile
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from tkinter import filedialog, messagebox, ttk
+import tkinter as tk
+
+
+DEFAULT_COLOR = "#8fb8d8"
+MAX_DRAW_FACES = 2600
+DRAG_DRAW_FACES = 520
+
+
+@dataclass
+class Triangle:
+    a: tuple[float, float, float]
+    b: tuple[float, float, float]
+    c: tuple[float, float, float]
+    color: str = DEFAULT_COLOR
+
+
+def local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def child(parent: ET.Element, name: str) -> ET.Element | None:
+    return next((element for element in parent if local_name(element.tag) == name), None)
+
+
+def parse_stl(path: str) -> list[Triangle]:
+    size = os.path.getsize(path)
+    with open(path, "rb") as source:
+        header = source.read(84)
+        if len(header) >= 84:
+            count = struct.unpack_from("<I", header, 80)[0]
+            if 84 + count * 50 == size:
+                result: list[Triangle] = []
+                source.seek(84)
+                for _ in range(count):
+                    record = source.read(50)
+                    values = struct.unpack("<12fH", record)
+                    result.append(Triangle(tuple(values[3:6]), tuple(values[6:9]), tuple(values[9:12])))
+                return result
+
+        source.seek(0)
+        data = source.read().decode("utf-8", errors="ignore")
+    vertices = [tuple(float(value) for value in match) for match in re.findall(
+        r"\bvertex\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)", data, re.IGNORECASE
+    )]
+    if len(vertices) < 3:
+        raise ValueError("Il file STL non contiene triangoli leggibili.")
+    return [Triangle(vertices[i], vertices[i + 1], vertices[i + 2]) for i in range(0, len(vertices) - 2, 3)]
+
+
+def hex_color(value: str | None) -> str:
+    if not value:
+        return DEFAULT_COLOR
+    value = value.strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?", value):
+        return "#" + value[1:7]
+    return DEFAULT_COLOR
+
+
+def parse_transform(text: str | None) -> tuple[float, ...]:
+    if not text:
+        return (1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+    values = tuple(float(value) for value in text.split())
+    if len(values) != 12:
+        return (1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+    return values
+
+
+def apply_transform(point: tuple[float, float, float], matrix: tuple[float, ...]) -> tuple[float, float, float]:
+    x, y, z = point
+    return (
+        matrix[0] * x + matrix[3] * y + matrix[6] * z + matrix[9],
+        matrix[1] * x + matrix[4] * y + matrix[7] * z + matrix[10],
+        matrix[2] * x + matrix[5] * y + matrix[8] * z + matrix[11],
+    )
+
+
+def compose_transform(outer: tuple[float, ...], inner: tuple[float, ...]) -> tuple[float, ...]:
+    basis = ((inner[0], inner[3], inner[6]), (inner[1], inner[4], inner[7]), (inner[2], inner[5], inner[8]))
+    out = []
+    for row in range(3):
+        for col in range(3):
+            out.append(sum(outer[row + k * 3] * basis[k][col] for k in range(3)))
+    shift = apply_transform((inner[9], inner[10], inner[11]), outer)
+    return tuple(out) + shift
+
+
+def parse_3mf(path: str) -> tuple[list[Triangle], int]:
+    with zipfile.ZipFile(path, "r") as archive:
+        model_name = next((name for name in archive.namelist() if name.lower().endswith(".model") and name.lower().startswith("3d/")), None)
+        if model_name is None:
+            raise ValueError("Nel file 3MF non trovo il modello 3D.")
+        root = ET.fromstring(archive.read(model_name))
+
+    resources = child(root, "resources")
+    build = child(root, "build")
+    if resources is None:
+        raise ValueError("Il 3MF non contiene la sezione delle risorse.")
+
+    materials: dict[str, list[str]] = {}
+    objects: dict[str, dict] = {}
+    for resource in resources:
+        kind = local_name(resource.tag)
+        rid = resource.get("id", "")
+        if kind in ("basematerials", "colorgroup"):
+            colors = []
+            for entry in resource:
+                colors.append(hex_color(entry.get("displaycolor") or entry.get("color")))
+            materials[rid] = colors
+        elif kind == "object":
+            mesh = child(resource, "mesh")
+            comps = child(resource, "components")
+            vertices: list[tuple[float, float, float]] = []
+            faces: list[tuple[int, int, int, str, int]] = []
+            if mesh is not None:
+                vertex_list = child(mesh, "vertices")
+                triangle_list = child(mesh, "triangles")
+                if vertex_list is not None:
+                    vertices = [(float(v.get("x", "0")), float(v.get("y", "0")), float(v.get("z", "0"))) for v in vertex_list]
+                if triangle_list is not None:
+                    for tri in triangle_list:
+                        faces.append((int(tri.get("v1", "0")), int(tri.get("v2", "0")), int(tri.get("v3", "0")), tri.get("pid", ""), int(tri.get("p1", "0"))))
+            components = []
+            if comps is not None:
+                components = [(comp.get("objectid", ""), parse_transform(comp.get("transform"))) for comp in comps]
+            objects[rid] = {"vertices": vertices, "faces": faces, "components": components}
+
+    def expand(object_id: str, transform: tuple[float, ...], stack: tuple[str, ...] = ()) -> list[Triangle]:
+        if object_id in stack or object_id not in objects:
+            return []
+        obj = objects[object_id]
+        result: list[Triangle] = []
+        for i1, i2, i3, pid, material_index in obj["faces"]:
+            vertices = obj["vertices"]
+            if max(i1, i2, i3) >= len(vertices):
+                continue
+            color = DEFAULT_COLOR
+            colors = materials.get(pid, [])
+            if colors and material_index < len(colors):
+                color = colors[material_index]
+            result.append(Triangle(
+                apply_transform(vertices[i1], transform),
+                apply_transform(vertices[i2], transform),
+                apply_transform(vertices[i3], transform),
+                color,
+            ))
+        for child_id, child_transform in obj["components"]:
+            result.extend(expand(child_id, compose_transform(transform, child_transform), stack + (object_id,)))
+        return result
+
+    triangles: list[Triangle] = []
+    build_items = list(build) if build is not None else []
+    for item in build_items:
+        if local_name(item.tag) == "item":
+            triangles.extend(expand(item.get("objectid", ""), parse_transform(item.get("transform"))))
+    if not triangles:
+        for object_id, obj in objects.items():
+            if obj["faces"]:
+                triangles.extend(expand(object_id, parse_transform(None)))
+    if not triangles:
+        raise ValueError("Il file 3MF non contiene triangoli leggibili.")
+    return triangles, len(build_items) if build_items else len(objects)
+
+
+class PreviewApp:
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.root.title("PrintView3D | Anteprima STL e 3MF")
+        self.root.geometry("1120x760")
+        self.root.minsize(720, 480)
+        self.root.configure(bg="#10151c")
+
+        self.triangles: list[Triangle] = []
+        self.draw_triangles: list[Triangle] = []
+        self.drag_triangles: list[Triangle] = []
+        self.center = (0.0, 0.0, 0.0)
+        self.radius = 1.0
+        self.yaw = -0.65
+        self.pitch = 0.45
+        self.zoom = 1.0
+        self.drag_origin: tuple[int, int] | None = None
+        self.is_dragging = False
+        self.file_path = ""
+        self.parts = 0
+        self.after_id: str | None = None
+        self._build_ui()
+        self.root.bind("<Control-o>", lambda _event: self.open_file())
+        self.root.bind("<Configure>", self._on_root_resize)
+
+    def _build_ui(self) -> None:
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure("TButton", padding=(12, 8), font=("Segoe UI", 9), relief="flat", borderwidth=0)
+        style.configure("Accent.TButton", background="#52d1bd", foreground="#10201f", padding=(15, 9), font=("Segoe UI", 9, "bold"))
+        style.map("TButton", background=[("active", "#364454"), ("!active", "#27313d")], foreground=[("!disabled", "#e9f0f7")])
+        style.map("Accent.TButton", background=[("active", "#7ce4d5"), ("!active", "#52d1bd")], foreground=[("!disabled", "#10201f")])
+
+        toolbar = tk.Frame(self.root, bg="#1a222c", height=66)
+        toolbar.pack(fill="x")
+        toolbar.pack_propagate(False)
+        brand = tk.Frame(toolbar, bg="#1a222c")
+        brand.pack(side="left", padx=(16, 20), pady=10)
+        tk.Label(brand, text="?", bg="#1a222c", fg="#52d1bd", font=("Segoe UI Symbol", 20, "bold")).pack(side="left", padx=(0, 9))
+        brand_text = tk.Frame(brand, bg="#1a222c")
+        brand_text.pack(side="left")
+        tk.Label(brand_text, text="PRINTVIEW3D", bg="#1a222c", fg="#f2f6fa", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        tk.Label(brand_text, text="STL  �  3MF", bg="#1a222c", fg="#8fa0b1", font=("Segoe UI", 8)).pack(anchor="w")
+        ttk.Button(toolbar, text="+  Apri modello", style="Accent.TButton", command=self.open_file).pack(side="left", padx=(0, 10), pady=11)
+        ttk.Button(toolbar, text="Adatta", command=self.fit_view).pack(side="left", padx=4, pady=11)
+        ttk.Button(toolbar, text="Isometrica", command=self.isometric_view).pack(side="left", padx=4, pady=11)
+        ttk.Button(toolbar, text="Frontale", command=self.front_view).pack(side="left", padx=4, pady=11)
+        self.file_label = tk.Label(toolbar, text="Pronto per aprire un modello", bg="#1a222c", fg="#b8c5d2", anchor="e", font=("Segoe UI", 9))
+        self.file_label.pack(side="right", padx=16, fill="x", expand=True)
+
+        stage = tk.Frame(self.root, bg="#10151c", padx=12, pady=12)
+        stage.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(stage, bg="#111821", highlightthickness=1, highlightbackground="#293542", cursor="fleur")
+        self.canvas.pack(fill="both", expand=True)
+        self.canvas.bind("<Configure>", lambda _event: self.schedule_render())
+        self.canvas.bind("<ButtonPress-1>", self._start_drag)
+        self.canvas.bind("<B1-Motion>", self._drag)
+        self.canvas.bind("<ButtonRelease-1>", self._end_drag)
+        self.canvas.bind("<MouseWheel>", self._wheel)
+        self.canvas.bind("<Button-4>", lambda _event: self._zoom(1.12))
+        self.canvas.bind("<Button-5>", lambda _event: self._zoom(1 / 1.12))
+
+        bottom = tk.Frame(self.root, bg="#1a222c", height=36)
+        bottom.pack(fill="x")
+        bottom.pack_propagate(False)
+        self.status_dot = tk.Label(bottom, text="?", bg="#1a222c", fg="#52d1bd", font=("Segoe UI", 8))
+        self.status_dot.pack(side="left", padx=(14, 7))
+        self.status = tk.Label(bottom, text="Apri STL o 3MF � trascina per ruotare � rotellina per zoom", bg="#1a222c", fg="#aeb9c7", anchor="w", font=("Segoe UI", 9))
+        self.status.pack(side="left", fill="both", expand=True)
+        menu = tk.Menu(self.root)
+        file_menu = tk.Menu(menu, tearoff=False)
+        file_menu.add_command(label="Apri.", accelerator="Ctrl+O", command=self.open_file)
+        file_menu.add_separator()
+        file_menu.add_command(label="Esci", command=self.root.destroy)
+        menu.add_cascade(label="File", menu=file_menu)
+        view_menu = tk.Menu(menu, tearoff=False)
+        view_menu.add_command(label="Adatta al modello", command=self.fit_view)
+        view_menu.add_command(label="Vista isometrica", command=self.isometric_view)
+        view_menu.add_command(label="Vista frontale", command=self.front_view)
+        menu.add_cascade(label="Vista", menu=view_menu)
+        self.root.config(menu=menu)
+        self._draw_empty()
+
+    def _draw_empty(self) -> None:
+        self.canvas.delete("all")
+        width, height = max(self.canvas.winfo_width(), 1), max(self.canvas.winfo_height(), 1)
+        cx, cy = width / 2, height / 2
+        for x in range(0, width, 64):
+            self.canvas.create_line(x, 0, x, height, fill="#18222d")
+        for y in range(0, height, 64):
+            self.canvas.create_line(0, y, width, y, fill="#18222d")
+        self.canvas.create_rectangle(cx - 205, cy - 94, cx + 205, cy + 96, fill="#151f29", outline="#293846", width=1)
+        self.canvas.create_oval(cx - 30, cy - 62, cx + 30, cy - 2, fill="#203c42", outline="#315b5e", width=1)
+        self.canvas.create_text(cx, cy - 32, text="?", fill="#52d1bd", font=("Segoe UI Symbol", 22, "bold"))
+        self.canvas.create_text(cx, cy + 20, text="Anteprima 3D", fill="#f2f6fa", font=("Segoe UI", 15, "bold"))
+        self.canvas.create_text(cx, cy + 52, text="Apri un modello STL o 3MF per iniziare", fill="#91a3b6", font=("Segoe UI", 9))
+
+    def open_file(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Apri un modello 3D",
+            filetypes=[("Modelli 3D", "*.stl *.3mf"), ("STL", "*.stl"), ("3MF", "*.3mf"), ("Tutti i file", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            ext = os.path.splitext(path)[1].lower()
+            if ext == ".stl":
+                triangles = parse_stl(path)
+                parts = 1
+            elif ext == ".3mf":
+                triangles, parts = parse_3mf(path)
+            else:
+                raise ValueError("Formato non supportato. Scegli un file STL o 3MF.")
+            self.triangles = triangles
+            self.draw_triangles = self._reduce_for_display(triangles)
+            self.drag_triangles = self._sample_faces(triangles, DRAG_DRAW_FACES)
+            self.file_path = path
+            self.parts = parts
+            self._calculate_bounds()
+            self.zoom = 1.0
+            self.file_label.config(text=os.path.basename(path))
+            dimensions = self._dimensions()
+            shown = len(self.draw_triangles)
+            suffix = f" � anteprima ridotta a {shown:,} facce" if shown < len(triangles) else ""
+            self.status.config(text=f"{ext[1:].upper()} � {len(triangles):,} triangoli � {parts} parti � dimensioni {dimensions[0]:.1f} � {dimensions[1]:.1f} � {dimensions[2]:.1f}{suffix}")
+            self.schedule_render()
+        except Exception as exc:
+            messagebox.showerror("Impossibile aprire il file", str(exc), parent=self.root)
+
+    @staticmethod
+    def _reduce_for_display(triangles: list[Triangle]) -> list[Triangle]:
+        return PreviewApp._sample_faces(triangles, MAX_DRAW_FACES)
+
+    @staticmethod
+    def _sample_faces(triangles: list[Triangle], limit: int) -> list[Triangle]:
+        if len(triangles) <= limit:
+            return triangles
+        stride = math.ceil(len(triangles) / limit)
+        return triangles[::stride]
+
+    def _calculate_bounds(self) -> None:
+        if not self.triangles:
+            return
+        xs, ys, zs = [], [], []
+        for tri in self.triangles:
+            for point in (tri.a, tri.b, tri.c):
+                xs.append(point[0]); ys.append(point[1]); zs.append(point[2])
+        low = (min(xs), min(ys), min(zs))
+        high = (max(xs), max(ys), max(zs))
+        self.center = tuple((low[i] + high[i]) / 2 for i in range(3))
+        self.radius = max(math.sqrt(sum((high[i] - low[i]) ** 2 for i in range(3))) / 2, 1e-6)
+
+    def _dimensions(self) -> tuple[float, float, float]:
+        xs, ys, zs = [], [], []
+        for tri in self.triangles:
+            for p in (tri.a, tri.b, tri.c):
+                xs.append(p[0]); ys.append(p[1]); zs.append(p[2])
+        return max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)
+
+    def fit_view(self) -> None:
+        self.zoom = 1.0
+        self.schedule_render()
+
+    def isometric_view(self) -> None:
+        self.yaw, self.pitch = -0.65, 0.45
+        self.zoom = 1.0
+        self.schedule_render()
+
+    def front_view(self) -> None:
+        self.yaw, self.pitch = 0.0, 0.0
+        self.zoom = 1.0
+        self.schedule_render()
+
+    def _start_drag(self, event: tk.Event) -> None:
+        self.drag_origin = (event.x, event.y)
+        self.is_dragging = True
+
+    def _drag(self, event: tk.Event) -> None:
+        if self.drag_origin is None:
+            return
+        x, y = self.drag_origin
+        self.yaw += (event.x - x) * 0.009
+        self.pitch = max(-1.5, min(1.5, self.pitch + (event.y - y) * 0.009))
+        self.drag_origin = (event.x, event.y)
+        self.schedule_render(10)
+
+    def _end_drag(self, _event: tk.Event) -> None:
+        self.drag_origin = None
+        self.is_dragging = False
+        self.schedule_render(100)
+
+    def _wheel(self, event: tk.Event) -> None:
+        self._zoom(1.12 if event.delta > 0 else 1 / 1.12)
+
+    def _zoom(self, factor: float) -> None:
+        self.zoom = max(0.08, min(20.0, self.zoom * factor))
+        self.schedule_render()
+
+    def _on_root_resize(self, _event: tk.Event) -> None:
+        if self.triangles:
+            self.schedule_render()
+
+    def schedule_render(self, delay_ms: int = 24) -> None:
+        if self.after_id is not None:
+            self.root.after_cancel(self.after_id)
+        self.after_id = self.root.after(delay_ms, self.render)
+
+    @staticmethod
+    def _shade(color: str, amount: float) -> str:
+        value = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+        factor = max(0.25, min(1.0, amount))
+        return "#%02x%02x%02x" % tuple(int(channel * factor) for channel in value)
+
+    def render(self) -> None:
+        self.after_id = None
+        if not self.triangles:
+            self._draw_empty()
+            return
+        width, height = max(self.canvas.winfo_width(), 1), max(self.canvas.winfo_height(), 1)
+        cx, cy = width / 2, height / 2
+        scale = min(width, height) * 0.43 / self.radius * self.zoom
+        cy += 10
+        cyaw, syaw = math.cos(self.yaw), math.sin(self.yaw)
+        cpitch, spitch = math.cos(self.pitch), math.sin(self.pitch)
+
+        def camera(point: tuple[float, float, float]) -> tuple[float, float, float]:
+            x, y, z = (point[i] - self.center[i] for i in range(3))
+            x1, z1 = cyaw * x + syaw * z, -syaw * x + cyaw * z
+            y1, z2 = cpitch * y - spitch * z1, spitch * y + cpitch * z1
+            return x1, y1, z2
+
+        projected = []
+        active_triangles = self.drag_triangles if self.is_dragging else self.draw_triangles
+        for tri in active_triangles:
+            a, b, c = camera(tri.a), camera(tri.b), camera(tri.c)
+            depth = (a[2] + b[2] + c[2]) / 3
+            ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+            vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            length = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+            light = abs((nx * -0.3 + ny * 0.55 + nz * 0.78) / length)
+            color = self._shade(tri.color, 0.35 + light * 0.65)
+            points = (cx + a[0] * scale, cy - a[1] * scale, cx + b[0] * scale, cy - b[1] * scale, cx + c[0] * scale, cy - c[1] * scale)
+            projected.append((depth, points, color))
+
+        projected.sort(key=lambda item: item[0])
+        self.canvas.delete("all")
+        for _, points, color in projected:
+            self.canvas.create_polygon(points, fill=color, outline="", smooth=False)
+        if len(self.draw_triangles) < len(self.triangles):
+            note = "Rotazione fluida � dettagli ripristinati al rilascio" if self.is_dragging else f"Anteprima ottimizzata � {len(self.draw_triangles):,} facce visualizzate"
+            self.canvas.create_text(14, 13, text=note, anchor="nw", fill="#91a3b6", font=("Segoe UI", 9))
+
+
+def main() -> None:
+    from meshview_gpu import GPUPreviewApp
+    GPUPreviewApp().run()
+
+
+if __name__ == "__main__":
+    main()
+
