@@ -26,7 +26,7 @@ from stl_3mf_preview import parse_3mf, parse_stl
 from mesh_repair import inspect_mesh, repair_mesh, write_ascii_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.13"
+APP_VERSION = "1.0.14"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 
@@ -34,6 +34,31 @@ RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 def resource_path(relative_path: str) -> str:
     bundle_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(bundle_dir, relative_path)
+
+
+def _color_surface_patches(faces: np.ndarray, face_normals: np.ndarray) -> np.ndarray:
+    """Color curved walls uniformly and distinguish flat planes by height."""
+    colors = np.empty((len(faces), 3), dtype=np.uint8)
+    wall_color = np.array((67, 196, 159), dtype=np.uint8)
+    plane_palette = np.array((
+        (169, 133, 230),
+        (244, 209, 113),
+        (245, 112, 121),
+        (88, 173, 235),
+        (244, 159, 78),
+    ), dtype=np.uint8)
+
+    horizontal = np.abs(face_normals[:, 2]) >= 0.92
+    colors[~horizontal] = wall_color
+    if np.any(horizontal):
+        centers = faces.mean(axis=1)
+        z_values = centers[horizontal, 2]
+        z_extent = max(float(np.ptp(faces[:, :, 2])), 1.0)
+        tolerance = z_extent * 1e-4
+        levels = np.rint((z_values - float(z_values.min())) / tolerance).astype(np.int64)
+        _, level_ids = np.unique(levels, return_inverse=True)
+        colors[horizontal] = plane_palette[level_ids % len(plane_palette)]
+    return colors
 
 
 class GPUPreviewApp:
@@ -182,21 +207,10 @@ class GPUPreviewApp:
                 color_cache[tri.color] = rgb
             colors[i * 3:i * 3 + 3] = rgb
 
-        # Give each signed major axis its own color. This also separates
-        # cylindrical/vertical walls whose normals all look alike on the Z axis.
-        dominant_axis = np.argmax(np.abs(face_normals), axis=1)
-        dominant_value = face_normals[np.arange(len(face_normals)), dominant_axis]
-        negative_side = (dominant_value < 0).astype(np.int8)
-        color_index = dominant_axis * 2 + negative_side
-        direction_palette = np.array((
-            (245, 112, 121),  # +X coral
-            (244, 159, 78),   # -X orange
-            (67, 196, 159),   # +Y mint
-            (88, 173, 235),   # -Y blue
-            (169, 133, 230),  # +Z violet
-            (244, 209, 113),  # -Z yellow
-        ), dtype=np.uint8)
-        surface_face_colors = direction_palette[color_index]
+        # Keep curved/vertical walls in one color. Separate horizontal
+        # surfaces by their height, so stepped and recessed planes remain visible
+        # even when their normals point in the same direction.
+        surface_face_colors = _color_surface_patches(faces, face_normals)
         base_color_bytes = np.clip(colors * 255.0, 0, 255).astype(np.uint8)
         use_surface_colors = True
         active_colors = (
@@ -239,7 +253,7 @@ class GPUPreviewApp:
         self.surface_colors = not self.surface_colors
         if self.surface_colors:
             colors = np.repeat(self.surface_face_colors, 3, axis=0).astype(np.float32) / 255.0
-            self.status = "Colori per direzione: +X corallo, -X arancio, +Y menta, -Y blu, +Z viola, -Z giallo"
+            self.status = "Pareti curve color menta; piani orizzontali distinti per altezza"
         else:
             colors = self.base_color_bytes.astype(np.float32) / 255.0
             self.status = "Colori originali del modello"
@@ -648,14 +662,14 @@ class GPUPreviewApp:
         if self.surface_colors and self.triangle_count:
             lx = max(270, self.width - 205)
             self._rect_top(lx, 70, 190, 148, (0.08, 0.11, 0.14, 0.94))
-            self._draw_text("DIREZIONE FACCE", (lx + 12, 80), (218, 228, 237), self.small_font)
+            self._draw_text("SUPERFICI", (lx + 12, 80), (218, 228, 237), self.small_font)
             legend = (
-                ((245, 112, 121), "Facce +X"),
-                ((244, 159, 78), "Facce -X"),
-                ((67, 196, 159), "Facce +Y"),
-                ((88, 173, 235), "Facce -Y"),
-                ((169, 133, 230), "Facce +Z"),
-                ((244, 209, 113), "Facce -Z"),
+                ((67, 196, 159), "Pareti curve"),
+                ((169, 133, 230), "Piano orizzontale 1"),
+                ((244, 209, 113), "Piano orizzontale 2"),
+                ((245, 112, 121), "Piano orizzontale 3"),
+                ((88, 173, 235), "Piano orizzontale 4"),
+                ((244, 159, 78), "Piano orizzontale 5"),
             )
             for i, (color, label) in enumerate(legend):
                 row_y = 101 + i * 18
