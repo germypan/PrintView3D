@@ -104,19 +104,42 @@ namespace PrintView3D.Thumbnail
 
         public static List<Tri> Read(byte[] data)
         {
-            if (data.Length >= 84 && BitConverter.ToUInt32(data, 80) <= (data.Length - 84) / 50 && 84L + BitConverter.ToUInt32(data, 80) * 50L == data.Length)
-                return ReadBinaryStl(data);
             if (data.Length >= 4 && data[0] == 0x50 && data[1] == 0x4b)
                 return Read3mf(data);
+            if (LooksLikeAsciiStl(data))
+                return ReadAsciiStl(data);
+            if (data.Length >= 84)
+            {
+                uint triangleCount = BitConverter.ToUInt32(data, 80);
+                long binaryLength = 84L + triangleCount * 50L;
+                // Some STL writers append color/custom metadata after the
+                // triangles. The count in the 80-byte header remains valid;
+                // requiring an exact file length incorrectly rejects these.
+                if (triangleCount > 0 && binaryLength <= data.Length)
+                    return ReadBinaryStl(data, (int)triangleCount);
+            }
             return ReadAsciiStl(data);
         }
 
-        private static List<Tri> ReadBinaryStl(byte[] data)
+        private static bool LooksLikeAsciiStl(byte[] data)
         {
-            int count = (int)BitConverter.ToUInt32(data, 80);
-            var result = new List<Tri>(Math.Min(count, 1000000));
+            if (data.Length < 16) return false;
+            int sampleLength = Math.Min(data.Length, 64 * 1024);
+            string header = Encoding.UTF8.GetString(data, 0, sampleLength).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+            return header.StartsWith("solid", StringComparison.OrdinalIgnoreCase)
+                && header.IndexOf("facet", StringComparison.OrdinalIgnoreCase) >= 0
+                && VertexPattern.IsMatch(header);
+        }
+
+        private static List<Tri> ReadBinaryStl(byte[] data, int count)
+        {
+            int sampleStep = Math.Max(1, count / 8000);
+            var result = new List<Tri>(Math.Min(count, 8001));
             for (int i = 0, offset = 84; i < count; i++, offset += 50)
+            {
+                if (i % sampleStep != 0) continue;
                 result.Add(new Tri(ReadVec(data, offset + 12), ReadVec(data, offset + 24), ReadVec(data, offset + 36)));
+            }
             return result;
         }
 
@@ -126,8 +149,10 @@ namespace PrintView3D.Thumbnail
         {
             string text = Encoding.UTF8.GetString(data);
             var vertices = VertexPattern.Matches(text);
-            var result = new List<Tri>(vertices.Count / 3);
-            for (int i = 0; i + 2 < vertices.Count; i += 3)
+            int triangleCount = vertices.Count / 3;
+            int sampleStep = Math.Max(1, triangleCount / 8000);
+            var result = new List<Tri>(Math.Min(triangleCount, 8001));
+            for (int i = 0; i + 2 < vertices.Count; i += 3 * sampleStep)
                 result.Add(new Tri(ParseVec(vertices[i]), ParseVec(vertices[i + 1]), ParseVec(vertices[i + 2])));
             return result;
         }
