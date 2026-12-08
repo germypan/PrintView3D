@@ -8,15 +8,23 @@ import tempfile
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
+import winreg
 
 
 APP_NAME = "PrintView3D"
 INSTALL_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Programs" / APP_NAME
+THUMBNAIL_CLSID = "{7D1B70A5-8FE9-4A2D-AED7-FD4038A433D1}"
+THUMBNAIL_HANDLER = "{E357FCCD-A995-4576-B01F-234630154E96}"
 
 
 def bundled_exe() -> Path:
     bundle_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
     return bundle_dir / f"{APP_NAME}.exe"
+
+
+def bundled_thumbnail_provider() -> Path:
+    bundle_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+    return bundle_dir / "PrintView3D.Thumbnail.dll"
 
 
 def ps_quote(value: str) -> str:
@@ -33,6 +41,7 @@ def create_shortcut(target: Path) -> None:
         f"$shortcut.TargetPath = {ps_quote(str(target))}",
         f"$shortcut.WorkingDirectory = {ps_quote(str(target.parent))}",
         f"$shortcut.Description = {ps_quote('Quick STL and 3MF preview')}",
+        f"$shortcut.IconLocation = {ps_quote(str(target) + ',0')}",
         "$shortcut.Save()",
     ))
     with tempfile.NamedTemporaryFile("w", suffix=".ps1", encoding="utf-8", delete=False) as handle:
@@ -46,6 +55,60 @@ def create_shortcut(target: Path) -> None:
         )
     finally:
         script_path.unlink(missing_ok=True)
+
+
+def set_user_registry_value(key_path: str, name: str, value: str, value_type: int = winreg.REG_SZ) -> None:
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, rf"Software\Classes\{key_path}", 0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, name, 0, value_type, value)
+
+
+def register_file_types(target: Path) -> None:
+    app_exe = target.name
+    target_text = str(target)
+    app_key = rf"Applications\{app_exe}"
+    set_user_registry_value(app_key, "FriendlyAppName", APP_NAME)
+    set_user_registry_value(app_key + r"\DefaultIcon", "", f'"{target_text}",0')
+    set_user_registry_value(app_key + r"\shell\open\command", "", f'"{target_text}" "%1"')
+    for extension in (".stl", ".3mf"):
+        set_user_registry_value(app_key + rf"\SupportedTypes\{extension}", "", "")
+        prog_id = f"{APP_NAME}{extension.upper().replace('.', '')}"
+        set_user_registry_value(rf"{extension}\OpenWithProgids", prog_id, b"", winreg.REG_NONE)
+        set_user_registry_value(prog_id, "", f"{APP_NAME} {extension.upper()} model")
+        set_user_registry_value(prog_id + r"\DefaultIcon", "", f'"{target_text}",0')
+        set_user_registry_value(prog_id + r"\shell\open\command", "", f'"{target_text}" "%1"')
+        set_user_registry_value(extension + rf"\ShellEx\{THUMBNAIL_HANDLER}", "", THUMBNAIL_CLSID)
+
+    capabilities = rf"Software\{APP_NAME}\Capabilities"
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, capabilities, 0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, "ApplicationName", 0, winreg.REG_SZ, APP_NAME)
+        winreg.SetValueEx(key, "ApplicationDescription", 0, winreg.REG_SZ, "Anteprima rapida di file STL e 3MF")
+        winreg.SetValueEx(key, "ApplicationIcon", 0, winreg.REG_SZ, f'"{target_text}",0')
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, capabilities + r"\FileAssociations", 0, winreg.KEY_SET_VALUE) as key:
+        for extension in (".stl", ".3mf"):
+            prog_id = f"{APP_NAME}{extension.upper().replace('.', '')}"
+            winreg.SetValueEx(key, extension, 0, winreg.REG_SZ, prog_id)
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications", 0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, rf"Software\{APP_NAME}\Capabilities")
+
+
+def register_thumbnail_provider(dll_path: Path) -> None:
+    clsid_key = rf"Software\Classes\CLSID\{THUMBNAIL_CLSID}"
+    inproc_key = clsid_key + r"\InprocServer32"
+    assembly = "PrintView3D.Thumbnail, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+    class_name = "PrintView3D.Thumbnail.ThumbnailProvider"
+    set_user_registry_value(clsid_key, "", "PrintView3D.ThumbnailProvider")
+    set_user_registry_value(clsid_key, "Class", class_name)
+    set_user_registry_value(clsid_key, "Assembly", assembly)
+    set_user_registry_value(clsid_key, "RuntimeVersion", "v4.0.30319")
+    set_user_registry_value(clsid_key, "CodeBase", dll_path.resolve().as_uri())
+    set_user_registry_value(clsid_key + r"\ProgID", "", "PrintView3D.ThumbnailProvider")
+    set_user_registry_value(inproc_key, "", "mscoree.dll")
+    set_user_registry_value(inproc_key, "ThreadingModel", "Both")
+    try:
+        import ctypes
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
+    except Exception:
+        pass
 
 
 class SetupWindow:
@@ -80,8 +143,15 @@ class SetupWindow:
             INSTALL_DIR.mkdir(parents=True, exist_ok=True)
             target = INSTALL_DIR / f"{APP_NAME}.exe"
             shutil.copy2(source, target)
+            thumbnail_source = bundled_thumbnail_provider()
+            thumbnail_target = INSTALL_DIR / thumbnail_source.name
+            if not thumbnail_source.is_file():
+                raise FileNotFoundError("Componente anteprime STL/3MF non incluso nell'installatore.")
+            shutil.copy2(thumbnail_source, thumbnail_target)
+            register_file_types(target)
+            register_thumbnail_provider(thumbnail_target)
             create_shortcut(target)
-            self.status.configure(text="Installazione completata. Collegamento creato nel menu Start.")
+            self.status.configure(text="Installazione completata: associazioni e anteprime STL/3MF attive.")
             self.install_button.configure(text="Avvia PrintView3D", state="normal", command=lambda: self.launch(target))
         except Exception as exc:
             self.install_button.configure(state="normal")
