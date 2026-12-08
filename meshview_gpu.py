@@ -25,7 +25,7 @@ from OpenGL.GLU import gluUnProject
 from stl_3mf_preview import parse_3mf, parse_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 
