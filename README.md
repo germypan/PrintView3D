@@ -9,6 +9,8 @@ Scarica l'ultima versione per Windows dalla pagina [Releases](https://github.com
 - `PrintView3D.exe`: versione portatile.
 - `PrintView3D-Setup.exe`: installatore per il profilo utente, con collegamento nel menu Start.
 
+Per aggiungere PrintView3D a `Apri con` e mostrare le miniature 3D in Esplora file, installa la versione `PrintView3D-Setup.exe`. La versione portatile non modifica le associazioni di Windows.
+
 ## Funzioni
 
 - Apertura di STL binari/ASCII e 3MF con trasformazioni e materiali di base.
