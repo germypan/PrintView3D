@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import json
+import math
 import os
 import queue
+import subprocess
+import sys
+import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import threading
@@ -20,7 +25,7 @@ from OpenGL.GLU import gluUnProject
 from stl_3mf_preview import parse_3mf, parse_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 
@@ -60,6 +65,10 @@ class GPUPreviewApp:
         self.update_check_running = False
         self.update_available: str | None = None
         self.update_url = RELEASE_PAGE
+        self.update_asset_url = ""
+        self.update_digest = ""
+        self.update_download_running = False
+        self.restart_for_update = False
         self.last_mouse = (0, 0)
         self.status = "Premi O o Ctrl+O per aprire un file STL o 3MF"
         self.tk_root = tk.Tk()
@@ -397,7 +406,10 @@ class GPUPreviewApp:
             self.status = f"{os.path.splitext(self.file_path)[1][1:].upper()}  |  {self.triangle_count:,} facce complete  |  {self.parts} parti" if self.file_path else "Nessuna misura"
         elif 888 <= x < 1034:
             if self.update_available:
-                webbrowser.open(self.update_url)
+                if getattr(sys, "frozen", False) and self.update_asset_url and self.update_digest:
+                    self._start_update_download()
+                else:
+                    webbrowser.open(self.update_url)
             else:
                 self._start_update_check()
         else:
@@ -427,13 +439,92 @@ class GPUPreviewApp:
                     release = json.loads(response.read().decode("utf-8"))
                 latest = str(release.get("tag_name", "")).strip()
                 if latest and self._version_tuple(latest) > self._version_tuple(APP_VERSION):
-                    self.update_queue.put({"state": "available", "version": latest.lstrip("vV"), "url": release.get("html_url", RELEASE_PAGE)})
+                    asset = next((item for item in release.get("assets", []) if item.get("name") == "PrintView3D.exe"), {})
+                    self.update_queue.put({
+                        "state": "available",
+                        "version": latest.lstrip("vV"),
+                        "url": release.get("html_url", RELEASE_PAGE),
+                        "asset_url": asset.get("browser_download_url", ""),
+                        "digest": asset.get("digest", ""),
+                    })
                 else:
                     self.update_queue.put({"state": "current"})
             except Exception:
                 self.update_queue.put({"state": "offline"})
 
         threading.Thread(target=check, daemon=True).start()
+
+    def _start_update_download(self) -> None:
+        if self.update_download_running:
+            return
+        self.update_download_running = True
+        self.status = f"Scarico PrintView3D v{self.update_available}..."
+
+        def download() -> None:
+            path = os.path.join(tempfile.gettempdir(), f"PrintView3D-{self.update_available}.exe.new")
+            try:
+                request = urllib.request.Request(
+                    self.update_asset_url,
+                    headers={"User-Agent": f"{APP_NAME}/{APP_VERSION}"},
+                )
+                digest = hashlib.sha256()
+                with urllib.request.urlopen(request, timeout=90) as response, open(path, "wb") as output:
+                    while True:
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        output.write(chunk)
+                        digest.update(chunk)
+                expected = self.update_digest.removeprefix("sha256:").lower()
+                if not expected or digest.hexdigest().lower() != expected:
+                    raise ValueError("Il controllo di integrit� del file non � riuscito.")
+                self.update_queue.put({"state": "downloaded", "path": path})
+            except Exception as exc:
+                try:
+                    if os.path.exists(path):
+                        os.remove(path)
+                except OSError:
+                    pass
+                self.update_queue.put({"state": "download_error", "error": str(exc)})
+
+        threading.Thread(target=download, daemon=True).start()
+
+    def _launch_installed_update(self, new_exe: str) -> bool:
+        if not getattr(sys, "frozen", False):
+            webbrowser.open(self.update_url)
+            return False
+        target_exe = os.path.abspath(sys.executable)
+        helper = os.path.join(tempfile.gettempdir(), f"PrintView3D-updater-{os.getpid()}.ps1")
+        script = r"""param([int]$TargetPid, [string]$NewExe, [string]$TargetExe)
+$ErrorActionPreference = 'Stop'
+try {
+    Wait-Process -Id $TargetPid -Timeout 120
+    $copied = $false
+    for ($i = 0; $i -lt 20; $i++) {
+        try { Copy-Item -LiteralPath $NewExe -Destination $TargetExe -Force; $copied = $true; break }
+        catch { Start-Sleep -Milliseconds 500 }
+    }
+    if ($copied) {
+        Start-Process -FilePath $TargetExe
+        Remove-Item -LiteralPath $NewExe -Force -ErrorAction SilentlyContinue
+    }
+} catch { }
+finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue }
+"""
+        try:
+            with open(helper, "w", encoding="utf-8") as file:
+                file.write(script)
+            flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+            subprocess.Popen(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", helper,
+                 str(os.getpid()), new_exe, target_exe],
+                creationflags=flags,
+                close_fds=True,
+            )
+            return True
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"Non riesco ad avviare l'aggiornamento.\n\n{exc}", parent=self.tk_root)
+            return False
 
     def _handle_update_results(self) -> None:
         while True:
@@ -445,10 +536,30 @@ class GPUPreviewApp:
             if result["state"] == "available":
                 self.update_available = result["version"]
                 self.update_url = result["url"] or RELEASE_PAGE
+                self.update_asset_url = result.get("asset_url", "")
+                self.update_digest = result.get("digest", "")
                 if self.file_path:
-                    self.status = f"PrintView3D v{self.update_available} disponibile: clicca Aggiornamenti"
+                    self.status = f"v{self.update_available} disponibile: clicca Aggiornamenti per installare"
                 else:
-                    self.status = f"Versione v{self.update_available} disponibile: clicca Aggiornamenti"
+                    self.status = f"v{self.update_available} disponibile: clicca Aggiornamenti per installare"
+            elif result["state"] == "downloaded":
+                self.update_download_running = False
+                if messagebox.askyesno(
+                    APP_NAME,
+                    f"PrintView3D v{self.update_available} � pronto. L'app verr� riavviata per completare l'aggiornamento. Procedo?",
+                    parent=self.tk_root,
+                ):
+                    if self._launch_installed_update(result["path"]):
+                        self.restart_for_update = True
+                else:
+                    try:
+                        os.remove(result["path"])
+                    except OSError:
+                        pass
+            elif result["state"] == "download_error":
+                self.update_download_running = False
+                self.status = "Download aggiornamento non riuscito"
+                messagebox.showerror(APP_NAME, f"Non sono riuscito a scaricare l'aggiornamento.\n\n{result.get('error', '')}", parent=self.tk_root)
             elif result["state"] == "current":
                 self.status = f"PrintView3D e aggiornato (v{APP_VERSION})"
             else:
@@ -460,6 +571,9 @@ class GPUPreviewApp:
             self.width, self.height = pygame.display.get_window_size()
             self.mouse_pos = pygame.mouse.get_pos()
             self._handle_update_results()
+            if self.restart_for_update:
+                running = False
+                continue
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     running = False
