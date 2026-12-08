@@ -25,7 +25,7 @@ from OpenGL.GLU import gluUnProject
 from stl_3mf_preview import parse_3mf, parse_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 
@@ -55,6 +55,10 @@ class GPUPreviewApp:
         self.model_radius = 1.0
         self.file_path = ""
         self.vbo = 0
+        self.color_vbo = 0
+        self.base_color_bytes: np.ndarray | None = None
+        self.surface_face_colors: np.ndarray | None = None
+        self.surface_colors = False
         self.yaw, self.pitch, self.zoom = -37.0, 26.0, 1.0
         self.dragging = False
         self.mouse_pos = (0, 0)
@@ -145,17 +149,41 @@ class GPUPreviewApp:
                 color_cache[tri.color] = rgb
             colors[i * 3:i * 3 + 3] = rgb
 
-        vertices = np.empty((len(flat), 9), dtype=np.float32)
-        vertices[:, 0:3] = flat
-        vertices[:, 3:6] = normals
-        vertices[:, 6:9] = colors
+        # Color surfaces by their orientation to the model's Z axis. Horizontal
+        # faces, walls and slopes get separate, restrained colors.
+        nz = face_normals[:, 2]
+        surface_face_colors = np.empty((len(triangles), 3), dtype=np.uint8)
+        surface_face_colors[nz >= 0.72] = (70, 205, 176)       # upward planes: mint
+        surface_face_colors[nz <= -0.72] = (170, 132, 226)    # underside: violet
+        surface_face_colors[np.abs(nz) <= 0.30] = (240, 156, 82)  # walls: amber
+        sloped = (np.abs(nz) > 0.30) & (np.abs(nz) < 0.72)
+        surface_face_colors[sloped] = (105, 166, 235)         # slopes: sky blue
+        base_color_bytes = np.clip(colors * 255.0, 0, 255).astype(np.uint8)
+        use_surface_colors = ext == ".stl"
+        active_colors = (
+            np.repeat(surface_face_colors, 3, axis=0).astype(np.float32) / 255.0
+            if use_surface_colors else colors
+        )
+
+        geometry = np.empty((len(flat), 6), dtype=np.float32)
+        geometry[:, 0:3] = flat
+        geometry[:, 3:6] = normals
         new_vbo = glGenBuffers(1)
         glBindBuffer(GL_ARRAY_BUFFER, new_vbo)
-        glBufferData(GL_ARRAY_BUFFER, vertices.nbytes, vertices, GL_STATIC_DRAW)
+        glBufferData(GL_ARRAY_BUFFER, geometry.nbytes, geometry, GL_STATIC_DRAW)
+        new_color_vbo = glGenBuffers(1)
+        glBindBuffer(GL_ARRAY_BUFFER, new_color_vbo)
+        glBufferData(GL_ARRAY_BUFFER, active_colors.nbytes, active_colors, GL_DYNAMIC_DRAW)
         glBindBuffer(GL_ARRAY_BUFFER, 0)
         if self.vbo:
             glDeleteBuffers(1, [self.vbo])
+        if self.color_vbo:
+            glDeleteBuffers(1, [self.color_vbo])
         self.vbo = new_vbo
+        self.color_vbo = new_color_vbo
+        self.base_color_bytes = base_color_bytes
+        self.surface_face_colors = surface_face_colors
+        self.surface_colors = use_surface_colors
         self.triangle_count = len(triangles)
         self.parts = parts
         self.file_path = path
@@ -164,7 +192,21 @@ class GPUPreviewApp:
         self.measure_points.clear()
         self.status = f"{ext[1:].upper()}  |  {self.triangle_count:,} facce complete  |  {parts} parti"
         pygame.display.set_caption(f"{APP_NAME} | {os.path.basename(path)}")
-        del vertices, normals, accum, unique, inverse, flat, faces
+        del geometry, active_colors, colors, normals, accum, unique, inverse, flat, faces
+
+    def _toggle_surface_colors(self) -> None:
+        if not self.vbo or self.color_vbo == 0:
+            return
+        self.surface_colors = not self.surface_colors
+        if self.surface_colors:
+            colors = np.repeat(self.surface_face_colors, 3, axis=0).astype(np.float32) / 255.0
+            self.status = "Colori per superficie: pareti ambra, piani menta/viola, inclinati azzurri"
+        else:
+            colors = self.base_color_bytes.astype(np.float32) / 255.0
+            self.status = "Colori originali del modello"
+        glBindBuffer(GL_ARRAY_BUFFER, self.color_vbo)
+        glBufferData(GL_ARRAY_BUFFER, colors.nbytes, colors, GL_DYNAMIC_DRAW)
+        glBindBuffer(GL_ARRAY_BUFFER, 0)
 
     def _open_file(self) -> None:
         path = filedialog.askopenfilename(
@@ -272,12 +314,27 @@ class GPUPreviewApp:
         self._button(468, 96, "Frontale")
         self._button(572, 118, "Dimensioni", self.show_dimensions)
         self._button(698, 86, "Misura", self.measure_mode)
-        self._button(792, 88, "Azzera", bool(self.measure_points))
-        self._button(888, 146, f"v{self.update_available} pronta" if self.update_available else "Aggiornamenti",
+        self._button(792, 80, "Azzera", bool(self.measure_points))
+        self._button(880, 98, "Superfici", self.surface_colors)
+        self._button(986, 120, f"v{self.update_available} pronta" if self.update_available else "Aggiornamenti",
                      bool(self.update_available), update=bool(self.update_available))
         self._draw_text(APP_NAME, (18, 16), (238, 246, 250), self.brand_font)
         self._draw_text("STL  �  3MF", (18, 36), (125, 160, 174), self.small_font)
         self._draw_text(self.status[:max(20, self.width // 9)], (18, self.height - 28), (174, 190, 204), self.small_font)
+        if self.surface_colors and self.triangle_count:
+            lx = max(270, self.width - 205)
+            self._rect_top(lx, 70, 190, 112, (0.08, 0.11, 0.14, 0.94))
+            self._draw_text("COLORI SUPERFICI", (lx + 12, 80), (218, 228, 237), self.small_font)
+            legend = (
+                ((240, 156, 82), "Pareti"),
+                ((70, 205, 176), "Piani superiori"),
+                ((170, 132, 226), "Piani inferiori"),
+                ((105, 166, 235), "Inclinati"),
+            )
+            for i, (color, label) in enumerate(legend):
+                row_y = 101 + i * 18
+                self._rect_top(lx + 12, row_y + 2, 12, 12, (*[c / 255.0 for c in color], 1.0))
+                self._draw_text(label, (lx + 34, row_y), (218, 228, 237), self.small_font)
         if self.show_dimensions and self.triangle_count:
             self._rect_top(16, 70, 235, 108, (0.08, 0.11, 0.14, 0.94))
             self._draw_text("DIMENSIONI MODELLO", (29, 82), (115, 235, 216), self.small_font)
@@ -309,10 +366,11 @@ class GPUPreviewApp:
             glEnableClientState(GL_VERTEX_ARRAY)
             glEnableClientState(GL_NORMAL_ARRAY)
             glEnableClientState(GL_COLOR_ARRAY)
-            stride = 9 * 4
+            stride = 6 * 4
             glVertexPointer(3, GL_FLOAT, stride, ctypes.c_void_p(0))
             glNormalPointer(GL_FLOAT, stride, ctypes.c_void_p(12))
-            glColorPointer(3, GL_FLOAT, stride, ctypes.c_void_p(24))
+            glBindBuffer(GL_ARRAY_BUFFER, self.color_vbo)
+            glColorPointer(3, GL_FLOAT, 0, ctypes.c_void_p(0))
             glDrawArrays(GL_TRIANGLES, 0, self.triangle_count * 3)
             glDisableClientState(GL_COLOR_ARRAY)
             glDisableClientState(GL_NORMAL_ARRAY)
@@ -371,10 +429,11 @@ class GPUPreviewApp:
         if self.vbo:
             glBindBuffer(GL_ARRAY_BUFFER, self.vbo)
             glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_NORMAL_ARRAY); glEnableClientState(GL_COLOR_ARRAY)
-            stride = 9 * 4
+            stride = 6 * 4
             glVertexPointer(3, GL_FLOAT, stride, ctypes.c_void_p(0))
             glNormalPointer(GL_FLOAT, stride, ctypes.c_void_p(12))
-            glColorPointer(3, GL_FLOAT, stride, ctypes.c_void_p(24))
+            glBindBuffer(GL_ARRAY_BUFFER, self.color_vbo)
+            glColorPointer(3, GL_FLOAT, 0, ctypes.c_void_p(0))
             glDrawArrays(GL_TRIANGLES, 0, self.triangle_count * 3)
             glDisableClientState(GL_COLOR_ARRAY); glDisableClientState(GL_NORMAL_ARRAY); glDisableClientState(GL_VERTEX_ARRAY)
             glBindBuffer(GL_ARRAY_BUFFER, 0)
@@ -401,10 +460,12 @@ class GPUPreviewApp:
             self.show_dimensions = not self.show_dimensions
         elif 698 <= x < 784:
             self.measure_mode = not self.measure_mode
-        elif 792 <= x < 880:
+        elif 792 <= x < 872:
             self.measure_points.clear()
             self.status = f"{os.path.splitext(self.file_path)[1][1:].upper()}  |  {self.triangle_count:,} facce complete  |  {self.parts} parti" if self.file_path else "Nessuna misura"
-        elif 888 <= x < 1034:
+        elif 880 <= x < 978:
+            self._toggle_surface_colors()
+        elif 986 <= x < 1106:
             if self.update_available:
                 if getattr(sys, "frozen", False) and self.update_asset_url and self.update_digest:
                     self._start_update_download()
@@ -624,6 +685,8 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
             self.clock.tick(90)
         if self.vbo:
             glDeleteBuffers(1, [self.vbo])
+        if self.color_vbo:
+            glDeleteBuffers(1, [self.color_vbo])
         self.tk_root.destroy()
         pygame.quit()
 
