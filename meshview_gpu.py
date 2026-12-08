@@ -26,7 +26,7 @@ from stl_3mf_preview import parse_3mf, parse_stl
 from mesh_repair import inspect_mesh, repair_mesh, write_ascii_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.12"
+APP_VERSION = "1.0.13"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 
@@ -280,7 +280,7 @@ class GPUPreviewApp:
                 else:
                     triangles, parts = parse_3mf(path)
                 if len(triangles) > 200_000:
-                    raise ValueError("Il controllo automatico � limitato a 200.000 triangoli per contenere l'uso di memoria. Il file originale resta invariato.")
+                    raise ValueError("Il controllo automatico è limitato a 200.000 triangoli per contenere l'uso di memoria. Il file originale resta invariato.")
                 if action == "inspect":
                     self.mesh_action_queue.put({"action": action, "path": path, "report": inspect_mesh(triangles)})
                 else:
@@ -316,7 +316,7 @@ class GPUPreviewApp:
                     f"Conflitti di orientamento: {report['winding_conflicts']:,}\n\n"
                 )
                 if report["needs_repair"]:
-                    details += "La mesh presenta problemi rilevabili. Usa Ripara per rimuovere degeneri e duplicati, uniformare l'orientamento e chiudere piccoli fori planari convessi. Le aperture pi� complesse restano segnalate per evitare modifiche geometriche incerte."
+                    details += "La mesh presenta problemi rilevabili. Usa Ripara per rimuovere degeneri e duplicati, uniformare l'orientamento e chiudere piccoli fori planari convessi. Le aperture più complesse restano segnalate per evitare modifiche geometriche incerte."
                 else:
                     details += "Non ho trovato difetti topologici comuni."
                 messagebox.showinfo("Controllo mesh", details, parent=self.tk_root)
@@ -664,11 +664,11 @@ class GPUPreviewApp:
         if self.show_dimensions and self.triangle_count:
             self._rect_top(16, 70, 235, 108, (0.08, 0.11, 0.14, 0.94))
             self._draw_text("DIMENSIONI MODELLO", (29, 82), (115, 235, 216), self.small_font)
-            labels = ("Larghezza", "Profondit�", "Altezza")
+            labels = ("Larghezza", "Profondità", "Altezza")
             for i, label in enumerate(labels):
                 self._draw_text(f"{label}: {self.dimensions[i]:.2f} mm", (29, 108 + i * 19), (218, 228, 237), self.small_font)
         if self.measure_mode:
-            prompt = "Clicca due o pi� punti sul modello; premi Azzera per ricominciare" if self.measure_points else "Clicca un punto visibile del modello, poi il secondo punto"
+            prompt = "Clicca due o più punti sul modello; premi Azzera per ricominciare" if self.measure_points else "Clicca un punto visibile del modello, poi il secondo punto"
             self._rect_top(16, 188, 440, 32, (0.08, 0.22, 0.22, 0.94))
             self._draw_text(prompt, (28, 197), (150, 238, 221), self.small_font)
         if self.sidebar_open:
@@ -773,7 +773,7 @@ class GPUPreviewApp:
 
     def _update_measure_status(self) -> None:
         if not self.measure_points:
-            self.status = "Nessuna misura: clicca due o pi� punti sul modello"
+            self.status = "Nessuna misura: clicca due o più punti sul modello"
             return
         segments = [float(np.linalg.norm(self.measure_points[i] - self.measure_points[i - 1])) * self.model_radius for i in range(1, len(self.measure_points))]
         total = sum(segments)
@@ -833,7 +833,7 @@ class GPUPreviewApp:
                     release = json.loads(response.read().decode("utf-8"))
                 latest = str(release.get("tag_name", "")).strip()
                 if latest and self._version_tuple(latest) > self._version_tuple(APP_VERSION):
-                    asset = next((item for item in release.get("assets", []) if item.get("name") == "PrintView3D.exe"), {})
+                    asset = next((item for item in release.get("assets", []) if item.get("name") == "PrintView3D-Setup.exe"), {})
                     self.update_queue.put({
                         "state": "available",
                         "version": latest.lstrip("vV"),
@@ -855,14 +855,14 @@ class GPUPreviewApp:
         self.status = f"Scarico PrintView3D v{self.update_available}..."
 
         def download() -> None:
-            path = os.path.join(tempfile.gettempdir(), f"PrintView3D-{self.update_available}.exe.new")
+            path = os.path.join(tempfile.gettempdir(), f"PrintView3D-Setup-{self.update_available}.exe")
             try:
                 request = urllib.request.Request(
                     self.update_asset_url,
                     headers={"User-Agent": f"{APP_NAME}/{APP_VERSION}"},
                 )
                 digest = hashlib.sha256()
-                with urllib.request.urlopen(request, timeout=90) as response, open(path, "wb") as output:
+                with urllib.request.urlopen(request, timeout=180) as response, open(path, "wb") as output:
                     while True:
                         chunk = response.read(1024 * 1024)
                         if not chunk:
@@ -871,7 +871,7 @@ class GPUPreviewApp:
                         digest.update(chunk)
                 expected = self.update_digest.removeprefix("sha256:").lower()
                 if not expected or digest.hexdigest().lower() != expected:
-                    raise ValueError("Il controllo di integrit� del file non � riuscito.")
+                    raise ValueError("Il controllo di integrità del file non è riuscito.")
                 self.update_queue.put({"state": "downloaded", "path": path})
             except Exception as exc:
                 try:
@@ -883,44 +883,38 @@ class GPUPreviewApp:
 
         threading.Thread(target=download, daemon=True).start()
 
-    def _launch_installed_update(self, new_exe: str) -> bool:
+    def _launch_installed_update(self, installer_path: str) -> bool:
         if not getattr(sys, "frozen", False):
             webbrowser.open(self.update_url)
             return False
-        target_exe = os.path.abspath(sys.executable)
         helper = os.path.join(tempfile.gettempdir(), f"PrintView3D-updater-{os.getpid()}.ps1")
-        log_file = os.path.join(tempfile.gettempdir(), f"PrintView3D-updater-{os.getpid()}.log")
-        script = r"""param([int]$TargetPid, [string]$NewExe, [string]$TargetExe)
+        script = r"""param([int]$TargetPid, [string]$InstallerPath)
 $ErrorActionPreference = 'Stop'
+$LogFile = [Environment]::GetEnvironmentVariable('TEMP') + '\PrintView3D-updater-' + $TargetPid + '.log'
 function Write-UpdateLog([string]$Message) {
     Add-Content -LiteralPath $LogFile -Value "$(Get-Date -Format o) $Message" -Encoding UTF8
 }
-$LogFile = [Environment]::GetEnvironmentVariable('TEMP') + '\PrintView3D-updater-' + $TargetPid + '.log'
 try {
-    Write-UpdateLog "Updater started. Source=$NewExe Target=$TargetExe"
+    Write-UpdateLog "Waiting for PrintView3D PID=$TargetPid to close."
     $deadline = (Get-Date).AddSeconds(180)
     while (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {
         if ((Get-Date) -gt $deadline) { throw 'PrintView3D did not close in time.' }
         Start-Sleep -Milliseconds 250
     }
-    if (-not (Test-Path -LiteralPath $NewExe -PathType Leaf)) { throw 'The downloaded update file is missing.' }
-    $copied = $false
-    for ($i = 0; $i -lt 60; $i++) {
-        try { [System.IO.File]::Copy($NewExe, $TargetExe, $true); $copied = $true; break }
-        catch { Start-Sleep -Milliseconds 500 }
-    }
-    if (-not $copied) { throw 'Windows could not replace the PrintView3D executable.' }
-    Write-UpdateLog 'Executable replaced; starting updated app.'
-    $started = Start-Process -FilePath $TargetExe -WorkingDirectory (Split-Path -Parent $TargetExe) -PassThru
-    if (-not $started) { throw 'Windows did not return a process for the updated app.' }
-    Write-UpdateLog "Updated app started with PID $($started.Id)."
-    Remove-Item -LiteralPath $NewExe -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) { throw 'The downloaded installer is missing.' }
+    Write-UpdateLog "Starting installer $InstallerPath"
+    $started = Start-Process -FilePath $InstallerPath -WorkingDirectory (Split-Path -Parent $InstallerPath) -PassThru
+    if (-not $started) { throw 'Windows could not start the PrintView3D installer.' }
+    $started.WaitForExit()
+    Write-UpdateLog 'Installer closed.'
+    Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
 } catch {
     $errorText = $_.Exception.Message
     try { Write-UpdateLog "UPDATE FAILED: $errorText" } catch { }
     try {
         Add-Type -AssemblyName System.Windows.Forms
-        [System.Windows.Forms.MessageBox]::Show("PrintView3D non � riuscito a riavviarsi dopo l'aggiornamento.`n$errorText`n`nDettagli: $LogFile", 'PrintView3D', 'OK', 'Error') | Out-Null
+        $message = "Non riesco ad avviare l'installatore di PrintView3D." + [Environment]::NewLine + $errorText + [Environment]::NewLine + [Environment]::NewLine + "Dettagli: $LogFile"
+        [System.Windows.Forms.MessageBox]::Show($message, 'PrintView3D', 'OK', 'Error') | Out-Null
     } catch { }
 }
 finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue }
@@ -930,15 +924,14 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                 file.write(script)
             subprocess.Popen(
                 ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", helper,
-                 str(os.getpid()), new_exe, target_exe],
+                 str(os.getpid()), installer_path],
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 close_fds=True,
             )
             return True
         except Exception as exc:
-            messagebox.showerror(APP_NAME, f"Non riesco ad avviare l'aggiornamento.\n\n{exc}", parent=self.tk_root)
+            messagebox.showerror(APP_NAME, f"Non riesco ad avviare l'installatore.\\n\\n{exc}", parent=self.tk_root)
             return False
-
     def _handle_update_results(self) -> None:
         while True:
             try:
@@ -959,7 +952,7 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                 self.update_download_running = False
                 if messagebox.askyesno(
                     APP_NAME,
-                    f"PrintView3D v{self.update_available} � pronto. L'app verr� riavviata per completare l'aggiornamento. Procedo?",
+                    f"Il setup di PrintView3D v{self.update_available} è pronto. L'app si chiuderà e verrà aperto l'installatore per completare l'aggiornamento. Procedo?",
                     parent=self.tk_root,
                 ):
                     if self._launch_installed_update(result["path"]):
