@@ -27,7 +27,7 @@ jobs:
 
       - name: Build portable app
         run: >-
-          python -m PyInstaller --noconfirm --onefile --windowed
+          python -m PyInstaller --noconfirm --onedir --windowed
           --name PrintView3D --icon=assets/printview3d.ico
           --add-data "assets/printview3d.png;assets" --hidden-import=meshview_gpu
           --exclude-module pygame.tests --exclude-module pygame.examples
@@ -37,7 +37,7 @@ jobs:
         run: >-
           python -m PyInstaller --noconfirm --onefile --windowed
           --name PrintView3D-Setup --icon=assets/printview3d.ico
-          --add-data "dist/PrintView3D.exe;."
+          --add-data "dist/PrintView3D;PrintView3D"
           --add-data "dist/thumbnail/PrintView3D.Thumbnail.dll;."
           setup_printview3d.py
 
@@ -46,6 +46,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >-
           gh release upload "${{ github.event.release.tag_name }}"
-          dist/PrintView3D.exe dist/PrintView3D-Setup.exe
+          dist/PrintView3D-Setup.exe
           --repo "${{ github.repository }}"
 
