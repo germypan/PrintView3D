@@ -51,3 +51,12 @@ python -m PyInstaller --noconfirm --onefile --windowed --name PrintView3D --hidd
 
 L'app controlla le release pubbliche del repository `germypan/PrintView3D`. Per le versioni con aggiornamento integrato, il pulsante scarica l'eseguibile e ne verifica l'hash SHA-256; dopo la conferma, PrintView3D si chiude, sostituisce il file e si riapre. Le versioni precedenti aprono la pagina Releases per l'aggiornamento manuale.
 
+## Esplora file e riparazione mesh
+
+- La colonna `File` a destra naviga nelle unita e nelle cartelle del computer; mostra i file STL e 3MF. La barra di ricerca filtra i nomi nella cartella corrente.
+- `Controlla` segnala triangoli degeneri o duplicati, bordi aperti o non-manifold e problemi di orientamento.
+- `Ripara` rimuove facce degeneri e duplicate, uniforma l'orientamento e chiude solo piccoli fori planari convessi. Le aperture complesse restano intatte e vengono segnalate.
+- `Salva` esporta una nuova copia STL senza sovrascrivere l'originale. Riparando un 3MF, il progetto viene appiattito e non conserva colori, materiali o gerarchia di parti.
+- Scorciatoie: `C` controllo mesh, `R` ripara, `S` salva la copia riparata.
+- Per limitare l'uso di memoria, il controllo automatico e limitato a mesh fino a 200.000 triangoli.
+
