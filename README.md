@@ -49,7 +49,7 @@ python -m pip install pyinstaller
 python -m PyInstaller --noconfirm --onefile --windowed --name PrintView3D --hidden-import=meshview_gpu stl_3mf_preview.py
 ```
 
-L'app controlla le release pubbliche del repository `germypan/PrintView3D`. Per le versioni con aggiornamento integrato, il pulsante scarica l'eseguibile e ne verifica l'hash SHA-256; dopo la conferma, PrintView3D si chiude, sostituisce il file e si riapre. Le versioni precedenti aprono la pagina Releases per l'aggiornamento manuale.
+L'app controlla le release pubbliche del repository `germypan/PrintView3D`. Per le versioni con aggiornamento integrato, il pulsante scarica l'eseguibile e ne verifica l'hash SHA-256; dopo la conferma, un processo separato attende la chiusura dell'app, sostituisce il file, verifica l'avvio e riapre PrintView3D. Se Windows blocca la sostituzione o il riavvio, mostra un messaggio e salva i dettagli in `%TEMP%\PrintView3D-updater-<pid>.log`. Le versioni precedenti aprono la pagina Releases per l'aggiornamento manuale.
 
 ## Esplora file e riparazione mesh
 
