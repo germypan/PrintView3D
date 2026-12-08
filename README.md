@@ -12,6 +12,8 @@ Scarica l'ultima versione per Windows dalla pagina [Releases](https://github.com
 ## Funzioni
 
 - Apertura di STL binari/ASCII e 3MF con trasformazioni e materiali di base.
+- Associazione Windows per aprire STL e 3MF dal menu `Apri con`, dalla riga di comando o trascinandoli nella finestra.
+- Icona PrintView3D e miniature in Esplora file con l'anteprima geometrica del modello STL/3MF.
 - Rotazione fluida della mesh completa tramite OpenGL.
 - Viste isometrica e frontale, adattamento e zoom con rotellina.
 - Pannello con larghezza, profondita e altezza in millimetri.
@@ -25,6 +27,7 @@ Scarica l'ultima versione per Windows dalla pagina [Releases](https://github.com
 - Usa la rotellina per lo zoom.
 - `Dimensioni` mostra o nasconde le quote del modello.
 - `Superfici` attiva o disattiva la palette per direzione; STL e 3MF si aprono con questa modalit� attiva, mentre i colori/materiali originali restano disponibili disattivandola.
+- Dall'installatore, PrintView3D si registra tra le app per STL e 3MF e aggiunge il generatore di miniature di Esplora file. Se le miniature non compaiono subito, aggiorna la cartella o riavvia Esplora file per svuotare la cache delle icone.
 - `Misura` attiva la selezione dei punti; `Azzera` cancella la misura.
 - Scorciatoie: `O` apri, `F` adatta, `1` isometrica, `2` frontale, `M` misura, `D` dimensioni, `A` azzera.
 
