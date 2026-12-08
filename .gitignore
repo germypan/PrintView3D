@@ -4,6 +4,7 @@ build/
 dist/
 outputs/
 *.spec
+assets/icon_chunks/
 .venv/
 venv/
 
