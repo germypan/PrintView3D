@@ -16,7 +16,7 @@ Scarica l'ultima versione per Windows dalla pagina [Releases](https://github.com
 - Viste isometrica e frontale, adattamento e zoom con rotellina.
 - Pannello con larghezza, profondita e altezza in millimetri.
 - Misura di distanze tra punti visibili: seleziona due punti per la distanza, altri punti per i segmenti successivi e il totale.
-- Controllo automatico delle release GitHub all'avvio e controllo manuale dal pulsante `Aggiornamenti`.
+- Controllo automatico delle release GitHub all'avvio. Nell'app installata, `Aggiornamenti` scarica e verifica il file, poi lo applica al riavvio.
 
 ## Comandi
 
@@ -42,5 +42,5 @@ python -m pip install pyinstaller
 python -m PyInstaller --noconfirm --onefile --windowed --name PrintView3D --hidden-import=meshview_gpu stl_3mf_preview.py
 ```
 
-L'app controlla le release pubbliche del repository `germypan/PrintView3D`. Se trova una versione piu recente, il pulsante `Aggiornamenti` apre la pagina da cui scaricarla.
+L'app controlla le release pubbliche del repository `germypan/PrintView3D`. Per le versioni con aggiornamento integrato, il pulsante scarica l'eseguibile e ne verifica l'hash SHA-256; dopo la conferma, PrintView3D si chiude, sostituisce il file e si riapre. Le versioni precedenti aprono la pagina Releases per l'aggiornamento manuale.
 
