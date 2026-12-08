@@ -110,7 +110,7 @@ def register_thumbnail_provider(dll_path: Path) -> None:
     set_user_registry_value(clsid_key, "CodeBase", dll_path.resolve().as_uri())
     set_user_registry_value(clsid_key + r"\ProgID", "", "PrintView3D.ThumbnailProvider")
     set_user_registry_value(inproc_key, "", "mscoree.dll")
-    set_user_registry_value(inproc_key, "ThreadingModel", "Both")
+    set_user_registry_value(inproc_key, "ThreadingModel", "Apartment")
     try:
         import ctypes
         ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
