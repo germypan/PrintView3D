@@ -16,6 +16,7 @@ Scarica l'ultima versione per Windows dalla pagina [Releases](https://github.com
 - Viste isometrica e frontale, adattamento e zoom con rotellina.
 - Pannello con larghezza, profondita e altezza in millimetri.
 - Misura di distanze tra punti visibili: seleziona due punti per la distanza, altri punti per i segmenti successivi e il totale.
+- Modalit� `Superfici` per distinguere pareti, piani superiori/inferiori e facce inclinate; puoi tornare ai colori originali del modello.
 - Controllo automatico delle release GitHub all'avvio. Nell'app installata, `Aggiornamenti` scarica e verifica il file, poi lo applica al riavvio.
 
 ## Comandi
@@ -23,6 +24,7 @@ Scarica l'ultima versione per Windows dalla pagina [Releases](https://github.com
 - Trascina con il tasto sinistro sul modello per ruotare.
 - Usa la rotellina per lo zoom.
 - `Dimensioni` mostra o nasconde le quote del modello.
+- `Superfici` attiva o disattiva la palette per orientamento; gli STL si aprono con questa modalit� attiva, i 3MF mantengono inizialmente i colori/materiali incorporati.
 - `Misura` attiva la selezione dei punti; `Azzera` cancella la misura.
 - Scorciatoie: `O` apri, `F` adatta, `1` isometrica, `2` frontale, `M` misura, `D` dimensioni, `A` azzera.
 
