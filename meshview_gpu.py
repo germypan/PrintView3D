@@ -26,7 +26,7 @@ from stl_3mf_preview import parse_3mf, parse_stl
 from mesh_repair import inspect_mesh, repair_mesh, write_ascii_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.10"
+APP_VERSION = "1.0.11"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 
@@ -889,30 +889,49 @@ class GPUPreviewApp:
             return False
         target_exe = os.path.abspath(sys.executable)
         helper = os.path.join(tempfile.gettempdir(), f"PrintView3D-updater-{os.getpid()}.ps1")
+        log_file = os.path.join(tempfile.gettempdir(), f"PrintView3D-updater-{os.getpid()}.log")
         script = r"""param([int]$TargetPid, [string]$NewExe, [string]$TargetExe)
 $ErrorActionPreference = 'Stop'
+function Write-UpdateLog([string]$Message) {
+    Add-Content -LiteralPath $LogFile -Value "$(Get-Date -Format o) $Message" -Encoding UTF8
+}
+$LogFile = [Environment]::GetEnvironmentVariable('TEMP') + '\PrintView3D-updater-' + $TargetPid + '.log'
 try {
-    Wait-Process -Id $TargetPid -Timeout 120
+    Write-UpdateLog "Updater started. Source=$NewExe Target=$TargetExe"
+    $deadline = (Get-Date).AddSeconds(180)
+    while (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {
+        if ((Get-Date) -gt $deadline) { throw 'PrintView3D did not close in time.' }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not (Test-Path -LiteralPath $NewExe -PathType Leaf)) { throw 'The downloaded update file is missing.' }
     $copied = $false
-    for ($i = 0; $i -lt 20; $i++) {
-        try { Copy-Item -LiteralPath $NewExe -Destination $TargetExe -Force; $copied = $true; break }
+    for ($i = 0; $i -lt 60; $i++) {
+        try { [System.IO.File]::Copy($NewExe, $TargetExe, $true); $copied = $true; break }
         catch { Start-Sleep -Milliseconds 500 }
     }
-    if ($copied) {
-        Start-Process -FilePath $TargetExe
-        Remove-Item -LiteralPath $NewExe -Force -ErrorAction SilentlyContinue
-    }
-} catch { }
+    if (-not $copied) { throw 'Windows could not replace the PrintView3D executable.' }
+    Write-UpdateLog 'Executable replaced; starting updated app.'
+    $started = Start-Process -FilePath $TargetExe -WorkingDirectory (Split-Path -Parent $TargetExe) -PassThru
+    if (-not $started) { throw 'Windows did not return a process for the updated app.' }
+    Write-UpdateLog "Updated app started with PID $($started.Id)."
+    Remove-Item -LiteralPath $NewExe -Force -ErrorAction SilentlyContinue
+} catch {
+    $errorText = $_.Exception.Message
+    try { Write-UpdateLog "UPDATE FAILED: $errorText" } catch { }
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.MessageBox]::Show("PrintView3D non � riuscito a riavviarsi dopo l'aggiornamento.`n$errorText`n`nDettagli: $LogFile", 'PrintView3D', 'OK', 'Error') | Out-Null
+    } catch { }
+}
 finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue }
 """
         try:
-            with open(helper, "w", encoding="utf-8") as file:
+            with open(helper, "w", encoding="utf-8-sig") as file:
                 file.write(script)
-            flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
             subprocess.Popen(
                 ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", helper,
                  str(os.getpid()), new_exe, target_exe],
-                creationflags=flags,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 close_fds=True,
             )
             return True
