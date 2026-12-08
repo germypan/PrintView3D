@@ -60,3 +60,6 @@ L'app controlla le release pubbliche del repository `germypan/PrintView3D`. Per 
 - Scorciatoie: `C` controllo mesh, `R` ripara, `S` salva la copia riparata.
 - Per limitare l'uso di memoria, il controllo automatico e limitato a mesh fino a 200.000 triangoli.
 
+- Apertura dei progetti 3MF multi-modello con oggetti collegati tramite l'estensione Production.
+- L'installatore assegna un'icona PrintView3D di riserva ai file STL e 3MF; in Esplora file le miniature mostrano il modello quando Windows le genera.
+
