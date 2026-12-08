@@ -6,8 +6,7 @@
 
 Scarica l'ultima versione per Windows dalla pagina [Releases](https://github.com/germypan/PrintView3D/releases/latest):
 
-- `PrintView3D.exe`: versione portatile.
-- `PrintView3D-Setup.exe`: installatore per il profilo utente, con collegamento nel menu Start.
+- `PrintView3D-Setup.exe`: installatore per il profilo utente, con collegamento nel menu Start e app installata completa di librerie.
 
 Per aggiungere PrintView3D a `Apri con` e mostrare le miniature 3D in Esplora file, installa la versione `PrintView3D-Setup.exe`. La versione portatile non modifica le associazioni di Windows.
 
@@ -18,17 +17,17 @@ Per aggiungere PrintView3D a `Apri con` e mostrare le miniature 3D in Esplora fi
 - Icona PrintView3D e miniature in Esplora file con l'anteprima geometrica del modello STL/3MF.
 - Rotazione fluida della mesh completa tramite OpenGL.
 - Viste isometrica e frontale, adattamento e zoom con rotellina.
-- Pannello con larghezza, profondita e altezza in millimetri.
+- Pannello con larghezza, profondità e altezza in millimetri.
 - Misura di distanze tra punti visibili: seleziona due punti per la distanza, altri punti per i segmenti successivi e il totale.
-- Modalit� `Superfici` con sei colori per direzione delle facce (+X, -X, +Y, -Y, +Z e -Z), attiva all'apertura sia per STL sia per 3MF; puoi tornare ai colori originali del modello.
-- Controllo automatico delle release GitHub all'avvio. Nell'app installata, `Aggiornamenti` scarica e verifica il file, poi lo applica al riavvio.
+- Modalità `Superfici` con sei colori per direzione delle facce (+X, -X, +Y, -Y, +Z e -Z), attiva all'apertura sia per STL sia per 3MF; puoi tornare ai colori originali del modello.
+- Controllo automatico delle release GitHub all'avvio. Nell'app installata, `Aggiornamenti` scarica e verifica il setup, poi lo apre dopo la chiusura dell'app per completare l'installazione.
 
 ## Comandi
 
 - Trascina con il tasto sinistro sul modello per ruotare.
 - Usa la rotellina per lo zoom.
 - `Dimensioni` mostra o nasconde le quote del modello.
-- `Superfici` attiva o disattiva la palette per direzione; STL e 3MF si aprono con questa modalit� attiva, mentre i colori/materiali originali restano disponibili disattivandola.
+- `Superfici` attiva o disattiva la palette per direzione; STL e 3MF si aprono con questa modalità attiva, mentre i colori/materiali originali restano disponibili disattivandola.
 - Dall'installatore, PrintView3D si registra tra le app per STL e 3MF e aggiunge il generatore di miniature di Esplora file. Se le miniature non compaiono subito, aggiorna la cartella o riavvia Esplora file per svuotare la cache delle icone.
 - `Misura` attiva la selezione dei punti; `Azzera` cancella la misura.
 - Scorciatoie: `O` apri, `F` adatta, `1` isometrica, `2` frontale, `M` misura, `D` dimensioni, `A` azzera.
@@ -46,22 +45,22 @@ Per generare l'eseguibile portatile:
 
 ```powershell
 python -m pip install pyinstaller
-python -m PyInstaller --noconfirm --onefile --windowed --name PrintView3D --hidden-import=meshview_gpu stl_3mf_preview.py
+python -m PyInstaller --noconfirm --onedir --windowed --name PrintView3D --hidden-import=meshview_gpu stl_3mf_preview.py
 ```
 
-L'app controlla le release pubbliche del repository `germypan/PrintView3D`. Per le versioni con aggiornamento integrato, il pulsante scarica l'eseguibile e ne verifica l'hash SHA-256; dopo la conferma, un processo separato attende la chiusura dell'app, sostituisce il file, verifica l'avvio e riapre PrintView3D. Se Windows blocca la sostituzione o il riavvio, mostra un messaggio e salva i dettagli in `%TEMP%\PrintView3D-updater-<pid>.log`. Le versioni precedenti aprono la pagina Releases per l'aggiornamento manuale.
+L'app controlla le release pubbliche del repository `germypan/PrintView3D`. Il pulsante di aggiornamento scarica e verifica l'hash SHA-256 dell'installatore; dopo la conferma, chiude l'app e apre il setup. Il setup aggiorna l'intera cartella dell'app, incluse le librerie Python, e consente di riavviare PrintView3D. Le versioni precedenti aprono la pagina Releases per l'aggiornamento manuale.
 
 ## Esplora file e riparazione mesh
 
-- La colonna `File` a destra naviga nelle unita e nelle cartelle del computer; mostra i file STL e 3MF. La barra di ricerca filtra i nomi nella cartella corrente.
+- La colonna `File` a destra naviga nelle unità e nelle cartelle del computer; mostra i file STL e 3MF. La barra di ricerca filtra i nomi nella cartella corrente.
 - `Controlla` segnala triangoli degeneri o duplicati, bordi aperti o non-manifold e problemi di orientamento.
 - `Ripara` rimuove facce degeneri e duplicate, uniforma l'orientamento e chiude solo piccoli fori planari convessi. Le aperture complesse restano intatte e vengono segnalate.
 - `Salva` esporta una nuova copia STL senza sovrascrivere l'originale. Riparando un 3MF, il progetto viene appiattito e non conserva colori, materiali o gerarchia di parti.
 - Scorciatoie: `C` controllo mesh, `R` ripara, `S` salva la copia riparata.
-- Per limitare l'uso di memoria, il controllo automatico e limitato a mesh fino a 200.000 triangoli.
+- Per limitare l'uso di memoria, il controllo automatico è limitato a mesh fino a 200.000 triangoli.
 
 - Apertura dei progetti 3MF multi-modello con oggetti collegati tramite l'estensione Production.
 - L'installatore assegna un'icona PrintView3D di riserva ai file STL e 3MF; in Esplora file le miniature mostrano il modello quando Windows le genera.
-- Il generatore di miniature supporta modelli 3MF collegati e viene registrato sia per estensione sia per tipo di file, per maggiore compatibilita con Esplora file.
+- Il generatore di miniature supporta modelli 3MF collegati e viene registrato sia per estensione sia per tipo di file, per maggiore compatibilità con Esplora file.
 - Le miniature STL riconoscono i file binari con dati extra in coda e campionano le facce per restare leggere.
 
