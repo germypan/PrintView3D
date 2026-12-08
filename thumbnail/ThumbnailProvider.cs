@@ -94,7 +94,8 @@ namespace PrintView3D.Thumbnail
     }
 
     internal sealed class Tri { public V3 A, B, C; public Tri(V3 a, V3 b, V3 c) { A = a; B = b; C = c; } }
-    internal sealed class Part { public List<V3> Vertices = new List<V3>(); public List<int[]> Faces = new List<int[]>(); public List<Tuple<string, double[]>> Components = new List<Tuple<string, double[]>>(); }
+    internal sealed class ComponentRef { public string ObjectId; public string Path; public double[] Transform; }
+    internal sealed class Part { public List<V3> Vertices = new List<V3>(); public List<int[]> Faces = new List<int[]>(); public List<ComponentRef> Components = new List<ComponentRef>(); }
 
     internal static class ModelReader
     {
@@ -141,7 +142,11 @@ namespace PrintView3D.Thumbnail
 
         private static string Local(XElement e) { return e.Name.LocalName; }
         private static XElement Child(XElement e, string name) { return e.Elements().FirstOrDefault(x => Local(x) == name); }
-        private static string Attr(XElement e, string name, string fallback = "") { return (string)e.Attribute(name) ?? fallback; }
+        private static string Attr(XElement e, string name, string fallback = "")
+        {
+            var attribute = e.Attributes().FirstOrDefault(a => a.Name.LocalName == name);
+            return attribute == null ? fallback : attribute.Value;
+        }
 
         private static List<Tri> Read3mf(byte[] data)
         {
@@ -168,44 +173,80 @@ namespace PrintView3D.Thumbnail
                 if (model == null) model = zip.Entries.FirstOrDefault(e => e.FullName.StartsWith("3D/", StringComparison.OrdinalIgnoreCase) && e.FullName.EndsWith(".model", StringComparison.OrdinalIgnoreCase));
                 if (model == null) return new List<Tri>();
 
+                string rootPath = model.FullName.Replace('\\', '/');
+                var modelCache = new Dictionary<string, Dictionary<string, Part>>(StringComparer.OrdinalIgnoreCase);
+                var rootObjects = ParseModel(model);
+                modelCache[rootPath] = rootObjects;
                 XDocument doc;
                 using (var ms = model.Open()) doc = XDocument.Load(ms);
-                XElement resources = doc.Descendants().FirstOrDefault(e => Local(e) == "resources");
                 XElement build = doc.Descendants().FirstOrDefault(e => Local(e) == "build");
-                if (resources == null) return new List<Tri>();
-                var objects = new Dictionary<string, Part>();
-                foreach (var obj in resources.Elements().Where(e => Local(e) == "object"))
-                {
-                    string id = Attr(obj, "id");
-                    var part = new Part();
-                    XElement mesh = Child(obj, "mesh");
-                    if (mesh != null)
-                    {
-                        XElement vertices = Child(mesh, "vertices");
-                        if (vertices != null)
-                            foreach (var v in vertices.Elements().Where(e => Local(e) == "vertex"))
-                                part.Vertices.Add(new V3(Number(Attr(v, "x")), Number(Attr(v, "y")), Number(Attr(v, "z"))));
-                        XElement faces = Child(mesh, "triangles");
-                        if (faces != null)
-                            foreach (var t in faces.Elements().Where(e => Local(e) == "triangle"))
-                                part.Faces.Add(new[] { Integer(Attr(t, "v1", "-1")), Integer(Attr(t, "v2", "-1")), Integer(Attr(t, "v3", "-1")) });
-                    }
-                    XElement components = Child(obj, "components");
-                    if (components != null)
-                        foreach (var c in components.Elements().Where(e => Local(e) == "component"))
-                            part.Components.Add(Tuple.Create(Attr(c, "objectid"), Transform(Attr(c, "transform"))));
-                    objects[id] = part;
-                }
-
                 var result = new List<Tri>();
                 if (build != null)
                     foreach (var item in build.Elements().Where(e => Local(e) == "item"))
-                        Expand(Attr(item, "objectid"), Transform(Attr(item, "transform")), objects, result, new HashSet<string>(), 0);
+                    {
+                        string itemModel = string.IsNullOrWhiteSpace(Attr(item, "path")) ? rootPath : ResolveModelPath(Attr(item, "path"), rootPath, entries);
+                        if (!string.IsNullOrEmpty(itemModel))
+                            Expand(Attr(item, "objectid"), Transform(Attr(item, "transform")), itemModel, entries, modelCache, result, new HashSet<string>(), 0);
+                    }
                 if (result.Count == 0)
-                    foreach (var item in objects.Where(x => x.Value.Faces.Count > 0))
-                        Expand(item.Key, Identity(), objects, result, new HashSet<string>(), 0);
+                    foreach (var item in rootObjects.Where(x => x.Value.Faces.Count > 0))
+                        Expand(item.Key, Identity(), rootPath, entries, modelCache, result, new HashSet<string>(), 0);
                 return result;
             }
+        }
+
+        private static Dictionary<string, Part> ParseModel(ZipArchiveEntry model)
+        {
+            var objects = new Dictionary<string, Part>();
+            XDocument doc;
+            using (var stream = model.Open()) doc = XDocument.Load(stream);
+            XElement resources = doc.Descendants().FirstOrDefault(e => Local(e) == "resources");
+            if (resources == null) return objects;
+            foreach (var obj in resources.Elements().Where(e => Local(e) == "object"))
+            {
+                string id = Attr(obj, "id");
+                var part = new Part();
+                XElement mesh = Child(obj, "mesh");
+                if (mesh != null)
+                {
+                    XElement vertices = Child(mesh, "vertices");
+                    if (vertices != null)
+                        foreach (var v in vertices.Elements().Where(e => Local(e) == "vertex"))
+                            part.Vertices.Add(new V3(Number(Attr(v, "x")), Number(Attr(v, "y")), Number(Attr(v, "z"))));
+                    XElement faces = Child(mesh, "triangles");
+                    if (faces != null)
+                        foreach (var t in faces.Elements().Where(e => Local(e) == "triangle"))
+                            part.Faces.Add(new[] { Integer(Attr(t, "v1", "-1")), Integer(Attr(t, "v2", "-1")), Integer(Attr(t, "v3", "-1")) });
+                }
+                XElement components = Child(obj, "components");
+                if (components != null)
+                    foreach (var c in components.Elements().Where(e => Local(e) == "component"))
+                        part.Components.Add(new ComponentRef { ObjectId = Attr(c, "objectid"), Path = Attr(c, "path"), Transform = Transform(Attr(c, "transform")) });
+                objects[id] = part;
+            }
+            return objects;
+        }
+
+        private static string ResolveModelPath(string path, string currentModel, Dictionary<string, ZipArchiveEntry> entries)
+        {
+            path = Uri.UnescapeDataString(path).Replace('\\', '/');
+            string combined = path.StartsWith("/", StringComparison.Ordinal)
+                ? path.TrimStart('/')
+                : Path.GetDirectoryName(currentModel).Replace('\\', '/') + "/" + path;
+            var segments = new List<string>();
+            foreach (string segment in combined.Split('/'))
+            {
+                if (segment == "" || segment == ".") continue;
+                if (segment == "..")
+                {
+                    if (segments.Count == 0) return "";
+                    segments.RemoveAt(segments.Count - 1);
+                }
+                else segments.Add(segment);
+            }
+            string normalized = string.Join("/", segments);
+            ZipArchiveEntry entry;
+            return entries.TryGetValue(normalized, out entry) ? entry.FullName.Replace('\\', '/') : "";
         }
 
         private static double Number(string s) { return double.Parse(s, CultureInfo.InvariantCulture); }
@@ -234,11 +275,22 @@ namespace PrintView3D.Thumbnail
             output[9] = shift.X; output[10] = shift.Y; output[11] = shift.Z;
             return output;
         }
-        private static void Expand(string id, double[] matrix, Dictionary<string, Part> objects, List<Tri> result, HashSet<string> stack, int depth)
+        private static void Expand(string id, double[] matrix, string modelPath, Dictionary<string, ZipArchiveEntry> entries,
+            Dictionary<string, Dictionary<string, Part>> modelCache, List<Tri> result, HashSet<string> stack, int depth)
         {
+            if (depth > 64 || result.Count >= 1000000) return;
+            Dictionary<string, Part> objects;
+            if (!modelCache.TryGetValue(modelPath, out objects))
+            {
+                ZipArchiveEntry model;
+                if (!entries.TryGetValue(modelPath, out model)) return;
+                objects = ParseModel(model);
+                modelCache[modelPath] = objects;
+            }
             Part part;
-            if (depth > 64 || stack.Contains(id) || !objects.TryGetValue(id, out part)) return;
-            stack.Add(id);
+            string stackKey = modelPath + "|" + id;
+            if (stack.Contains(stackKey) || !objects.TryGetValue(id, out part)) return;
+            stack.Add(stackKey);
             foreach (var face in part.Faces)
             {
                 if (face[0] < 0 || face[1] < 0 || face[2] < 0 || face[0] >= part.Vertices.Count || face[1] >= part.Vertices.Count || face[2] >= part.Vertices.Count) continue;
@@ -248,9 +300,13 @@ namespace PrintView3D.Thumbnail
             foreach (var component in part.Components)
             {
                 if (result.Count >= 1000000) break;
-                Expand(component.Item1, Compose(matrix, component.Item2), objects, result, stack, depth + 1);
+                string childModel = string.IsNullOrWhiteSpace(component.Path)
+                    ? modelPath
+                    : ResolveModelPath(component.Path, modelPath, entries);
+                if (!string.IsNullOrEmpty(childModel))
+                    Expand(component.ObjectId, Compose(matrix, component.Transform), childModel, entries, modelCache, result, stack, depth + 1);
             }
-            stack.Remove(id);
+            stack.Remove(stackKey);
         }
     }
 
