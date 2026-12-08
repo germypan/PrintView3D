@@ -25,7 +25,7 @@ from OpenGL.GLU import gluUnProject
 from stl_3mf_preview import parse_3mf, parse_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.4"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 
@@ -149,17 +149,23 @@ class GPUPreviewApp:
                 color_cache[tri.color] = rgb
             colors[i * 3:i * 3 + 3] = rgb
 
-        # Color surfaces by their orientation to the model's Z axis. Horizontal
-        # faces, walls and slopes get separate, restrained colors.
-        nz = face_normals[:, 2]
-        surface_face_colors = np.empty((len(triangles), 3), dtype=np.uint8)
-        surface_face_colors[nz >= 0.72] = (70, 205, 176)       # upward planes: mint
-        surface_face_colors[nz <= -0.72] = (170, 132, 226)    # underside: violet
-        surface_face_colors[np.abs(nz) <= 0.30] = (240, 156, 82)  # walls: amber
-        sloped = (np.abs(nz) > 0.30) & (np.abs(nz) < 0.72)
-        surface_face_colors[sloped] = (105, 166, 235)         # slopes: sky blue
+        # Give each signed major axis its own color. This also separates
+        # cylindrical/vertical walls whose normals all look alike on the Z axis.
+        dominant_axis = np.argmax(np.abs(face_normals), axis=1)
+        dominant_value = face_normals[np.arange(len(face_normals)), dominant_axis]
+        negative_side = (dominant_value < 0).astype(np.int8)
+        color_index = dominant_axis * 2 + negative_side
+        direction_palette = np.array((
+            (245, 112, 121),  # +X coral
+            (244, 159, 78),   # -X orange
+            (67, 196, 159),   # +Y mint
+            (88, 173, 235),   # -Y blue
+            (169, 133, 230),  # +Z violet
+            (244, 209, 113),  # -Z yellow
+        ), dtype=np.uint8)
+        surface_face_colors = direction_palette[color_index]
         base_color_bytes = np.clip(colors * 255.0, 0, 255).astype(np.uint8)
-        use_surface_colors = ext == ".stl"
+        use_surface_colors = True
         active_colors = (
             np.repeat(surface_face_colors, 3, axis=0).astype(np.float32) / 255.0
             if use_surface_colors else colors
@@ -200,7 +206,7 @@ class GPUPreviewApp:
         self.surface_colors = not self.surface_colors
         if self.surface_colors:
             colors = np.repeat(self.surface_face_colors, 3, axis=0).astype(np.float32) / 255.0
-            self.status = "Colori per superficie: pareti ambra, piani menta/viola, inclinati azzurri"
+            self.status = "Colori per direzione: +X corallo, -X arancio, +Y menta, -Y blu, +Z viola, -Z giallo"
         else:
             colors = self.base_color_bytes.astype(np.float32) / 255.0
             self.status = "Colori originali del modello"
@@ -323,13 +329,15 @@ class GPUPreviewApp:
         self._draw_text(self.status[:max(20, self.width // 9)], (18, self.height - 28), (174, 190, 204), self.small_font)
         if self.surface_colors and self.triangle_count:
             lx = max(270, self.width - 205)
-            self._rect_top(lx, 70, 190, 112, (0.08, 0.11, 0.14, 0.94))
-            self._draw_text("COLORI SUPERFICI", (lx + 12, 80), (218, 228, 237), self.small_font)
+            self._rect_top(lx, 70, 190, 148, (0.08, 0.11, 0.14, 0.94))
+            self._draw_text("DIREZIONE FACCE", (lx + 12, 80), (218, 228, 237), self.small_font)
             legend = (
-                ((240, 156, 82), "Pareti"),
-                ((70, 205, 176), "Piani superiori"),
-                ((170, 132, 226), "Piani inferiori"),
-                ((105, 166, 235), "Inclinati"),
+                ((245, 112, 121), "Facce +X"),
+                ((244, 159, 78), "Facce -X"),
+                ((67, 196, 159), "Facce +Y"),
+                ((88, 173, 235), "Facce -Y"),
+                ((169, 133, 230), "Facce +Z"),
+                ((244, 209, 113), "Facce -Z"),
             )
             for i, (color, label) in enumerate(legend):
                 row_y = 101 + i * 18
