@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import math
 import os
+import posixpath
 import re
 import struct
 import sys
+from urllib.parse import unquote
 import zipfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -99,7 +101,32 @@ def compose_transform(outer: tuple[float, ...], inner: tuple[float, ...]) -> tup
 
 def parse_3mf(path: str) -> tuple[list[Triangle], int]:
     with zipfile.ZipFile(path, "r") as archive:
-        model_name = next((name for name in archive.namelist() if name.lower().endswith(".model") and name.lower().startswith("3d/")), None)
+        names = archive.namelist()
+        # The package relationship identifies the primary payload. Do not rely
+        # on ZIP member order: projects can contain extra .model parts first.
+        by_lower_name = {name.replace("\\", "/").lower(): name for name in names}
+        model_name = None
+        root_rels = by_lower_name.get("_rels/.rels")
+        if root_rels:
+            try:
+                relationships = ET.fromstring(archive.read(root_rels))
+                for relationship in relationships:
+                    if local_name(relationship.tag).lower() != "relationship":
+                        continue
+                    rel_type = relationship.get("Type", "").lower()
+                    if not rel_type.endswith("/3dmodel") or relationship.get("TargetMode", "").lower() == "external":
+                        continue
+                    target = unquote(relationship.get("Target", "")).replace("\\", "/")
+                    part_name = posixpath.normpath(target.lstrip("/"))
+                    model_name = by_lower_name.get(part_name.lower())
+                    if model_name:
+                        break
+            except ET.ParseError:
+                model_name = None
+        if model_name is None:
+            model_name = by_lower_name.get("3d/3dmodel.model")
+        if model_name is None:
+            model_name = next((name for name in names if name.lower().endswith(".model") and name.lower().startswith("3d/")), None)
         if model_name is None:
             raise ValueError("Nel file 3MF non trovo il modello 3D.")
         root = ET.fromstring(archive.read(model_name))
@@ -170,7 +197,7 @@ def parse_3mf(path: str) -> tuple[list[Triangle], int]:
             if obj["faces"]:
                 triangles.extend(expand(object_id, parse_transform(None)))
     if not triangles:
-        raise ValueError("Il file 3MF non contiene triangoli leggibili.")
+        raise ValueError(f"Il modello 3D principale ({model_name}) non contiene triangoli leggibili.")
     return triangles, len(build_items) if build_items else len(objects)
 
 
