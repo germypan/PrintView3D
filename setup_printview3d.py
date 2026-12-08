@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -117,6 +118,67 @@ def register_thumbnail_provider(dll_path: Path) -> None:
         pass
 
 
+def app_is_running() -> bool:
+    result = subprocess.run(
+        ["tasklist.exe", "/FI", "IMAGENAME eq PrintView3D.exe", "/NH", "/FO", "CSV"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    return any(line.strip().lower().startswith('"printview3d.exe"') for line in result.stdout.splitlines())
+
+
+def close_running_app(root: tk.Tk, status: tk.Label) -> bool:
+    if not app_is_running():
+        return True
+    if not messagebox.askyesno(
+        APP_NAME,
+        "PrintView3D è ancora aperto. Salva eventuali modifiche e chiudilo per completare l'aggiornamento. Vuoi che provi a chiuderlo?",
+        parent=root,
+    ):
+        return False
+
+    close_script = (
+        "Get-Process -Name 'PrintView3D' -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.MainWindowHandle -ne 0 } | "
+        "ForEach-Object { [void]$_.CloseMainWindow() }"
+    )
+    subprocess.run(
+        ["powershell.exe", "-NoProfile", "-Command", close_script],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    deadline = time.monotonic() + 30
+    while app_is_running() and time.monotonic() < deadline:
+        status.configure(text="Attendo la chiusura di PrintView3D...")
+        root.update()
+        time.sleep(0.25)
+    if app_is_running():
+        messagebox.showerror(
+            "Chiudi PrintView3D",
+            "Non sono riuscito a chiudere PrintView3D. Chiudilo manualmente e avvia di nuovo l'installatore.",
+            parent=root,
+        )
+        return False
+    # Let Windows release the executable and its loaded libraries before the directory swap.
+    time.sleep(0.75)
+    return True
+
+
+def replace_with_retry(source: Path, destination: Path, attempts: int = 10) -> None:
+    for attempt in range(attempts):
+        try:
+            os.replace(source, destination)
+            return
+        except OSError as exc:
+            if attempt + 1 >= attempts or (not isinstance(exc, PermissionError) and getattr(exc, "winerror", None) not in (5, 32)):
+                raise
+            time.sleep(0.5)
+
+
 class SetupWindow:
     def __init__(self) -> None:
         self.root = tk.Tk()
@@ -149,21 +211,25 @@ class SetupWindow:
         staging_dir = INSTALL_DIR / ".app-staging"
         backup_dir = INSTALL_DIR / ".app-backup"
         try:
+            if not close_running_app(self.root, self.status):
+                self.status.configure(text="Installazione annullata: chiudi PrintView3D e riprova.")
+                self.install_button.configure(state="normal")
+                return
             INSTALL_DIR.mkdir(parents=True, exist_ok=True)
             if not app_dir.exists() and backup_dir.exists():
-                os.replace(backup_dir, app_dir)
+                replace_with_retry(backup_dir, app_dir)
             if staging_dir.exists():
                 shutil.rmtree(staging_dir)
             if backup_dir.exists():
                 shutil.rmtree(backup_dir)
             shutil.copytree(source_dir, staging_dir)
             if app_dir.exists():
-                os.replace(app_dir, backup_dir)
+                replace_with_retry(app_dir, backup_dir)
             try:
-                os.replace(staging_dir, app_dir)
+                replace_with_retry(staging_dir, app_dir)
             except Exception:
                 if backup_dir.exists() and not app_dir.exists():
-                    os.replace(backup_dir, app_dir)
+                    replace_with_retry(backup_dir, app_dir)
                 raise
             if backup_dir.exists():
                 shutil.rmtree(backup_dir)
