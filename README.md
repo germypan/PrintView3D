@@ -10,6 +10,27 @@ Scarica l'ultima versione per Windows dalla pagina [Releases](https://github.com
 
 Per aggiungere PrintView3D a `Apri con` e mostrare le miniature 3D in Esplora file, installa la versione `PrintView3D-Setup.exe`. La versione portatile non modifica le associazioni di Windows.
 
+## Code signing policy
+
+La firma delle release Windows tramite SignPath è in preparazione. Le release
+attualmente pubblicate contengono installer senza firma Authenticode.
+
+Il manutentore [germypan](https://github.com/germypan) è responsabile dei commit,
+della revisione dei contributi e dell'approvazione delle richieste di firma.
+
+### Privacy
+
+PrintView3D elabora i modelli 3D sul computer. All'avvio contatta GitHub per
+controllare le release e include la versione dell'app nello User-Agent.
+L'installer viene scaricato quando l'utente avvia l'aggiornamento. Il controllo
+e il download non inviano modelli a GitHub.
+Si applica l'[informativa sulla privacy di GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+
+## Licenza
+
+Il codice e gli asset di PrintView3D sono distribuiti con [licenza MIT](LICENSE).
+Le dipendenze di terze parti mantengono le rispettive licenze.
+
 ## Funzioni
 
 - Apertura di STL binari/ASCII e 3MF con trasformazioni e materiali di base.

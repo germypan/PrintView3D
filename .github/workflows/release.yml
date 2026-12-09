@@ -30,6 +30,7 @@ jobs:
           python -m PyInstaller --noconfirm --onedir --windowed
           --name PrintView3D --icon=assets/printview3d.ico
           --add-data "assets/printview3d.png;assets" --hidden-import=meshview_gpu
+          --add-data "LICENSE;."
           --exclude-module pygame.tests --exclude-module pygame.examples
           --exclude-module pygame.docs stl_3mf_preview.py
 
