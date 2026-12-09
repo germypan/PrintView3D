@@ -6,7 +6,9 @@ L’ho creato per un’esigenza pratica: quando devo controllare tanti file STL,
 
 ## Anteprima
 
-![Vaso 3D turchese e modello in wireframe](assets/printview3d-vase-wireframe.png)
+| Modello e mesh wireframe | Modello 3D |
+|---|---|
+| ![Vaso turchese e wireframe](assets/printview3d-vase-wireframe.png) | ![Vaso turchese](assets/printview3d-vase.png) |
 
 ## Download
 
