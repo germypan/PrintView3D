@@ -26,7 +26,7 @@ from stl_3mf_preview import MODEL_EXTENSIONS, MODEL_FILE_TYPES, parse_model
 from mesh_repair import inspect_mesh, repair_mesh, write_ascii_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.21"
+APP_VERSION = "1.0.22"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 INK = (25, 41, 58)
@@ -110,6 +110,8 @@ class GPUPreviewApp:
         self.font = pygame.font.SysFont("Segoe UI", 15)
         self.small_font = pygame.font.SysFont("Segoe UI", 13)
         self.brand_font = pygame.font.SysFont("Segoe UI", 18, bold=True)
+        self.wordmark_font = pygame.font.SysFont("Segoe UI", 24, bold=True)
+        self.wordmark_suffix_font = pygame.font.SysFont("Segoe UI", 16, bold=True)
         self.hero_font = pygame.font.SysFont("Segoe UI", 26, bold=True)
         self.triangle_count = 0
         self.parts = 0
@@ -631,6 +633,22 @@ class GPUPreviewApp:
             tw, th = self.small_font.size(label)
             self._draw_text(label, (x + (width - tw) // 2, y + (height - th) // 2), color, self.small_font)
 
+    def _draw_wordmark(self, x: int, center_y: int) -> int:
+        font = self.wordmark_font
+        prefix, suffix = APP_NAME[:-2], APP_NAME[-2:]
+        width, height = font.size(prefix)
+        self._draw_text(prefix, (x, center_y - height // 2), INK, font)
+        badge_x = x + width + 6
+        badge_y = center_y - 15
+        self._rounded_rect(badge_x + 2, badge_y + 5, 38, 27, 8, (0.75, 0.87, 0.98, 1.0))
+        self._rounded_rect(badge_x + 1, badge_y + 3, 38, 27, 8, (0.44, 0.68, 0.91, 1.0))
+        self._rounded_rect(badge_x, badge_y, 38, 27, 8, (0.06, 0.32, 0.67, 1.0))
+        suffix_width, suffix_height = self.wordmark_suffix_font.size(suffix)
+        self._draw_text(suffix, (badge_x + (38 - suffix_width) // 2,
+                                badge_y + (27 - suffix_height) // 2),
+                        (255, 255, 255), self.wordmark_suffix_font)
+        return badge_x + 40
+
     def _draw_titlebar(self) -> None:
         self._rect_top(0, 0, self.width, 58, WHITE)
         self._rect_top(0, 57, self.width, 1, LINE)
@@ -640,11 +658,12 @@ class GPUPreviewApp:
         self._rounded_rect(*button, 9, fill)
         for y in (22, 28, 34):
             self._rounded_rect(button.x + 10, y, 18, 2, 1, WHITE)
-        self._draw_text(APP_NAME, (65, 17), INK, self.brand_font)
+        brand_right = self._draw_wordmark(66, 29)
         if self.update_available:
             self._rounded_rect(button.right - 8, button.y - 2, 10, 10, 5, (0.95, 0.63, 0.21, 1.0))
-        if self.file_path and self.width >= 460:
-            filename = self._fit_text(os.path.basename(self.file_path), self.width - 370, self.font)
+        filename_space = self.width - 2 * (brand_right + 16)
+        if self.file_path and filename_space >= 70:
+            filename = self._fit_text(os.path.basename(self.file_path), filename_space, self.font)
             tw = self.font.size(filename)[0]
             self._draw_text(filename, ((self.width - tw) // 2, 20), MUTED, self.font)
 
