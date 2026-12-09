@@ -4,6 +4,10 @@
 
 L’ho creato per un’esigenza pratica: quando devo controllare tanti file STL, aprire uno slicer per ogni anteprima rallenta il lavoro. PrintView3D mi serve per consultarli al volo. Lo aggiorno spesso aggiungendo le funzioni che mi servono e correggendo i bug che riscontro. **Non ha scopo di lucro ed è gratis per sempre.** Se lo provi, ogni suggerimento è benvenuto.
 
+## Anteprima
+
+![Vaso 3D turchese e modello in wireframe](assets/printview3d-vase-wireframe.png)
+
 ## Download
 
 Scarica l'ultima versione per Windows dalla pagina [Releases](https://github.com/germypan/PrintView3D/releases/latest):
