@@ -123,6 +123,8 @@ def app_is_running() -> bool:
         ["tasklist.exe", "/FI", "IMAGENAME eq PrintView3D.exe", "/NH", "/FO", "CSV"],
         capture_output=True,
         text=True,
+        errors="replace",
+        check=True,
         timeout=10,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -255,7 +257,7 @@ class SetupWindow:
             messagebox.showerror("Installazione non riuscita", str(exc), parent=self.root)
     def launch(self, target: Path) -> None:
         try:
-            subprocess.Popen([str(target)], cwd=str(target.parent))
+            subprocess.Popen([str(target)], cwd=str(INSTALL_DIR))
             self.root.destroy()
         except Exception as exc:
             messagebox.showerror("Avvio non riuscito", str(exc), parent=self.root)
@@ -265,5 +267,7 @@ class SetupWindow:
 
 
 if __name__ == "__main__":
+    # Release any working directory inherited from the launcher before setup.
+    os.chdir(tempfile.gettempdir())
     SetupWindow().run()
 

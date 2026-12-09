@@ -26,7 +26,7 @@ from stl_3mf_preview import parse_3mf, parse_stl
 from mesh_repair import inspect_mesh, repair_mesh, write_ascii_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.17"
+APP_VERSION = "1.0.18"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 
@@ -939,6 +939,9 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
             subprocess.Popen(
                 ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", helper,
                  str(os.getpid()), installer_path],
+                # The helper stays alive until setup exits. Its working directory
+                # must be outside the app directory that setup replaces.
+                cwd=os.path.dirname(helper),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 close_fds=True,
             )
