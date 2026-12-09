@@ -34,12 +34,26 @@ jobs:
           --exclude-module pygame.tests --exclude-module pygame.examples
           --exclude-module pygame.docs stl_3mf_preview.py
 
+      - name: Package release details for offline display
+        shell: pwsh
+        run: |
+          $release = (Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json).release
+          $version = $release.tag_name -creplace '^v', ''
+          $source = Get-Content -LiteralPath meshview_gpu.py -Raw
+          if ($source -cnotmatch ('(?m)^APP_VERSION = "' + [regex]::Escape($version) + '"\r?$')) {
+            throw "Release tag $($release.tag_name) does not match APP_VERSION."
+          }
+          [ordered]@{ version = $version; changelog = [string]$release.body } |
+            ConvertTo-Json | Set-Content -LiteralPath dist/release-info.json -Encoding utf8
+
       - name: Build installer
         run: >-
           python -m PyInstaller --noconfirm --onefile --windowed
           --name PrintView3D-Setup --icon=assets/printview3d.ico
           --add-data "dist/PrintView3D;PrintView3D"
           --add-data "dist/thumbnail/PrintView3D.Thumbnail.dll;."
+          --add-data "dist/release-info.json;."
+          --add-data "assets/printview3d.ico;assets"
           setup_printview3d.py
 
       - name: Attach downloads to release

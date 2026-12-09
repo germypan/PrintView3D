@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,14 +20,26 @@ THUMBNAIL_CLSID = "{7D1B70A5-8FE9-4A2D-AED7-FD4038A433D1}"
 THUMBNAIL_HANDLER = "{E357FCCD-A995-4576-B01F-234630154E96}"
 
 
+def bundle_dir() -> Path:
+    return Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+
+
 def bundled_app_dir() -> Path:
-    bundle_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
-    return bundle_dir / APP_NAME
+    return bundle_dir() / APP_NAME
 
 
 def bundled_thumbnail_provider() -> Path:
-    bundle_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
-    return bundle_dir / "PrintView3D.Thumbnail.dll"
+    return bundle_dir() / "PrintView3D.Thumbnail.dll"
+
+
+def bundled_release_info() -> tuple[str, str]:
+    try:
+        info = json.loads((bundle_dir() / "release-info.json").read_text(encoding="utf-8-sig"))
+        version = str(info["version"]).strip()
+        changelog = str(info["changelog"]).strip()
+    except (OSError, ValueError, TypeError, KeyError):
+        return "Versione non disponibile", "Nessuna nota di rilascio inclusa."
+    return f"Versione {version}", changelog or "Nessuna nota di rilascio inclusa."
 
 
 def ps_quote(value: str) -> str:
@@ -183,23 +197,87 @@ def replace_with_retry(source: Path, destination: Path, attempts: int = 10) -> N
 
 class SetupWindow:
     def __init__(self) -> None:
+        version, changelog = bundled_release_info()
         self.root = tk.Tk()
-        self.root.title(f"Installa {APP_NAME}")
-        self.root.geometry("460x260")
-        self.root.resizable(False, False)
-        self.root.configure(bg="#111821")
-        tk.Label(self.root, text=APP_NAME, bg="#111821", fg="#f2f6fa", font=("Segoe UI", 18, "bold")).pack(pady=(24, 4))
-        tk.Label(self.root, text="Anteprima rapida di file STL e 3MF", bg="#111821", fg="#aeb9c7", font=("Segoe UI", 10)).pack()
-        self.path_label = tk.Label(self.root, text=f"Cartella: {INSTALL_DIR}", bg="#111821", fg="#91a3b6", font=("Segoe UI", 9))
-        self.path_label.pack(pady=(16, 8))
-        self.status = tk.Label(self.root, text="Pronto per l'installazione", bg="#111821", fg="#aeb9c7", font=("Segoe UI", 9))
-        self.status.pack(pady=5)
+        self.root.title(f"{APP_NAME} | Installazione")
+        self.root.geometry("650x505")
+        self.root.minsize(540, 420)
+        self.root.configure(bg="#10141c")
+        icon = bundle_dir() / "assets" / "printview3d.ico"
+        if icon.is_file():
+            self.root.iconbitmap(str(icon))
+
         style = ttk.Style(self.root)
         style.theme_use("clam")
-        style.configure("Install.TButton", background="#52d1bd", foreground="#10201f", padding=(18, 10), font=("Segoe UI", 10, "bold"))
-        style.map("Install.TButton", background=[("active", "#7ce4d5"), ("!active", "#52d1bd")])
-        self.install_button = ttk.Button(self.root, text="Installa", style="Install.TButton", command=self.install)
-        self.install_button.pack(pady=15)
+        style.configure("Install.TButton", background="#2669b5", foreground="#ffffff",
+                        borderwidth=0, padding=(22, 11), font=("Segoe UI", 10, "bold"))
+        style.map("Install.TButton", background=[("disabled", "#253243"), ("active", "#347acc")],
+                  foreground=[("disabled", "#a9b5c5")])
+        style.configure("Setup.Vertical.TScrollbar", background="#3b4b60", troughcolor="#1a2433",
+                        bordercolor="#1a2433", arrowcolor="#c5d5e7", lightcolor="#3b4b60",
+                        darkcolor="#3b4b60", gripcount=0)
+
+        content = tk.Frame(self.root, bg="#10141c", padx=28, pady=22)
+        content.pack(fill="both", expand=True)
+        header = tk.Frame(content, bg="#10141c")
+        header.pack(fill="x", pady=(0, 20))
+        tk.Label(header, text=APP_NAME, bg="#10141c", fg="#f0f5ff",
+                 font=("Segoe UI", 24, "bold")).pack(side="left")
+        tk.Label(header, text=version, bg="#213b5d", fg="#cee4ff", padx=12, pady=5,
+                 font=("Segoe UI", 10, "bold")).pack(side="right")
+
+        footer = tk.Frame(content, bg="#10141c")
+        footer.pack(side="bottom", fill="x", pady=(16, 0))
+        footer.columnconfigure(0, weight=1)
+        self.status = tk.Label(footer, text="Pronto per l'installazione", bg="#10141c",
+                               fg="#c3d3e6", font=("Segoe UI", 10), anchor="w", justify="left")
+        self.status.grid(row=0, column=0, sticky="ew", padx=(0, 14))
+        self.status.bind("<Configure>", lambda event: self.status.configure(wraplength=event.width))
+        self.install_button = ttk.Button(footer, text="Installa", style="Install.TButton", command=self.install)
+        self.install_button.grid(row=0, column=1, sticky="e")
+        self.install_button.focus_set()
+
+        path_label = tk.Label(content, text=f"Destinazione  {INSTALL_DIR}", bg="#10141c",
+                              fg="#a6b8cf", font=("Segoe UI", 9), anchor="w", justify="left")
+        path_label.pack(side="bottom", fill="x", pady=(10, 0))
+        path_label.bind("<Configure>", lambda event: path_label.configure(wraplength=event.width))
+
+        card = tk.Frame(content, bg="#1a2433", highlightbackground="#303f53",
+                        highlightthickness=1, padx=17, pady=13)
+        card.pack(fill="both", expand=True)
+        card.columnconfigure(0, weight=1)
+        card.rowconfigure(1, weight=1)
+        tk.Label(card, text="Novità di questa versione", bg="#1a2433", fg="#eff5ff",
+                 font=("Segoe UI", 13, "bold"), anchor="w").grid(row=0, column=0, columnspan=2,
+                                                                sticky="ew", pady=(0, 9))
+        scrollbar = ttk.Scrollbar(card, orient="vertical", style="Setup.Vertical.TScrollbar")
+        scrollbar.grid(row=1, column=1, sticky="ns")
+
+        def update_scrollbar(first: str, last: str) -> None:
+            scrollbar.set(first, last)
+            if float(first) <= 0 and float(last) >= 1:
+                scrollbar.grid_remove()
+            else:
+                scrollbar.grid()
+
+        notes = tk.Text(card, width=1, height=1, wrap="word", bg="#1a2433", fg="#d0ddee",
+                        selectbackground="#28598e", selectforeground="#ffffff", relief="flat",
+                        borderwidth=0, highlightthickness=0, padx=0, pady=0,
+                        font=("Segoe UI", 10), yscrollcommand=update_scrollbar)
+        notes.grid(row=1, column=0, sticky="nsew", padx=(0, 8))
+        scrollbar.configure(command=notes.yview)
+        notes.tag_configure("body", spacing1=2, spacing3=4)
+        notes.tag_configure("heading", foreground="#eff5ff", font=("Segoe UI", 11, "bold"),
+                            spacing1=5, spacing3=3)
+        notes.tag_configure("bullet", lmargin1=4, lmargin2=17, spacing1=2, spacing3=4)
+        for line in changelog.splitlines():
+            if re.match(r"^#{1,6}\s+", line):
+                notes.insert("end", line.lstrip("# ").rstrip() + "\n", "heading")
+            elif re.match(r"^[-*+]\s+", line):
+                notes.insert("end", "•  " + line[2:].strip() + "\n", "bullet")
+            else:
+                notes.insert("end", line + "\n", "body")
+        notes.configure(state="disabled")
 
     def install(self) -> None:
         source_dir = bundled_app_dir()
@@ -253,6 +331,7 @@ class SetupWindow:
             self.status.configure(text="Installazione completata: app e anteprime STL/3MF aggiornate.")
             self.install_button.configure(text="Avvia PrintView3D", state="normal", command=lambda: self.launch(target))
         except Exception as exc:
+            self.status.configure(text="Installazione non riuscita. Puoi riprovare.")
             self.install_button.configure(state="normal")
             messagebox.showerror("Installazione non riuscita", str(exc), parent=self.root)
     def launch(self, target: Path) -> None:
