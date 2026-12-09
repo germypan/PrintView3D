@@ -1,6 +1,8 @@
 # PrintView3D
 
-**Anteprima rapida per modelli 3D da stampa.** Apre file STL e 3MF, mostra la mesh completa con rendering accelerato dalla GPU e permette di misurare distanze direttamente sul modello.
+**Un modo rapido per dare un’occhiata ai modelli 3D da stampa.** PrintView3D apre file STL e 3MF, mostra la mesh completa con rendering accelerato dalla GPU e permette di misurare distanze direttamente sul modello.
+
+L’ho creato per un’esigenza pratica: quando devo controllare tanti file STL, aprire uno slicer per ogni anteprima rallenta il lavoro. PrintView3D mi serve per consultarli al volo. Lo aggiorno spesso aggiungendo le funzioni che mi servono e correggendo i bug che riscontro. **Non ha scopo di lucro ed è gratis per sempre.** Se lo provi, ogni suggerimento è benvenuto.
 
 ## Download
 
