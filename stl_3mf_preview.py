@@ -1,4 +1,4 @@
-"""Lightweight STL/3MF previewer for Windows. Uses only Python's standard library."""
+"""Load polygon meshes and launch the PrintView3D viewer."""
 
 from __future__ import annotations
 
@@ -15,8 +15,16 @@ from dataclasses import dataclass
 from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
 
+from ascii_mesh import read_ascii_mesh
+
 
 DEFAULT_COLOR = "#8fb8d8"
+MODEL_EXTENSIONS = (".stl", ".3mf", ".obj", ".ply", ".fbx")
+MODEL_FILE_TYPES = [
+    ("Modelli 3D", " ".join(f"*{extension}" for extension in MODEL_EXTENSIONS)),
+    *((extension[1:].upper(), f"*{extension}") for extension in MODEL_EXTENSIONS),
+    ("Tutti i file", "*.*"),
+]
 MAX_DRAW_FACES = 2600
 DRAG_DRAW_FACES = 520
 
@@ -27,6 +35,18 @@ class Triangle:
     b: tuple[float, float, float]
     c: tuple[float, float, float]
     color: str = DEFAULT_COLOR
+
+
+def parse_model(path: str) -> tuple[list[Triangle], int]:
+    extension = os.path.splitext(path)[1].lower()
+    if extension == ".stl":
+        return parse_stl(path), 1
+    if extension == ".3mf":
+        return parse_3mf(path)
+    if extension in MODEL_EXTENSIONS:
+        faces, parts = read_ascii_mesh(path)
+        return [Triangle(*face) for face in faces], parts
+    raise ValueError("Formato non supportato. Scegli STL, 3MF, OBJ, PLY o FBX.")
 
 
 def local_name(tag: str) -> str:
@@ -333,19 +353,13 @@ class PreviewApp:
     def open_file(self) -> None:
         path = filedialog.askopenfilename(
             title="Apri un modello 3D",
-            filetypes=[("Modelli 3D", "*.stl *.3mf"), ("STL", "*.stl"), ("3MF", "*.3mf"), ("Tutti i file", "*.*")],
+            filetypes=MODEL_FILE_TYPES,
         )
         if not path:
             return
         try:
             ext = os.path.splitext(path)[1].lower()
-            if ext == ".stl":
-                triangles = parse_stl(path)
-                parts = 1
-            elif ext == ".3mf":
-                triangles, parts = parse_3mf(path)
-            else:
-                raise ValueError("Formato non supportato. Scegli un file STL o 3MF.")
+            triangles, parts = parse_model(path)
             self.triangles = triangles
             self.draw_triangles = self._reduce_for_display(triangles)
             self.drag_triangles = self._sample_faces(triangles, DRAG_DRAW_FACES)
@@ -490,7 +504,7 @@ class PreviewApp:
 def main() -> None:
     from meshview_gpu import GPUPreviewApp
     app = GPUPreviewApp()
-    initial_file = next((arg for arg in sys.argv[1:] if os.path.splitext(arg)[1].lower() in (".stl", ".3mf")), None)
+    initial_file = next((arg for arg in sys.argv[1:] if os.path.splitext(arg)[1].lower() in MODEL_EXTENSIONS), None)
     if initial_file:
         try:
             app._load_model(os.path.abspath(initial_file))

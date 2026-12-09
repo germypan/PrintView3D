@@ -22,11 +22,11 @@ import pygame
 from OpenGL.GL import *
 from OpenGL.GLU import gluUnProject
 
-from stl_3mf_preview import parse_3mf, parse_stl
+from stl_3mf_preview import MODEL_EXTENSIONS, MODEL_FILE_TYPES, parse_model
 from mesh_repair import inspect_mesh, repair_mesh, write_ascii_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.18"
+APP_VERSION = "1.0.19"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 
@@ -79,7 +79,7 @@ class GPUPreviewApp:
             pygame.display.set_icon(pygame.image.load(resource_path(os.path.join("assets", "printview3d.png"))))
         except (pygame.error, OSError):
             pass
-        pygame.display.set_caption(f"{APP_NAME} | STL e 3MF")
+        pygame.display.set_caption(APP_NAME)
         self.clock = pygame.time.Clock()
         self.font = pygame.font.SysFont("Segoe UI", 15)
         self.small_font = pygame.font.SysFont("Segoe UI", 12)
@@ -122,7 +122,7 @@ class GPUPreviewApp:
         self.update_download_running = False
         self.restart_for_update = False
         self.last_mouse = (0, 0)
-        self.status = "Premi O o Ctrl+O per aprire un file STL o 3MF"
+        self.status = "Premi O o Ctrl+O per aprire un modello 3D"
         self.tk_root = tk.Tk()
         self.tk_root.withdraw()
         self._init_gl()
@@ -158,13 +158,7 @@ class GPUPreviewApp:
         glMatrixMode(GL_MODELVIEW)
 
     def _load_model(self, path: str) -> None:
-        ext = os.path.splitext(path)[1].lower()
-        if ext == ".stl":
-            triangles, parts = parse_stl(path), 1
-        elif ext == ".3mf":
-            triangles, parts = parse_3mf(path)
-        else:
-            raise ValueError("Formato non supportato. Scegli STL o 3MF.")
+        triangles, parts = parse_model(path)
         if not triangles:
             raise ValueError("Il modello non contiene facce leggibili.")
 
@@ -264,7 +258,7 @@ class GPUPreviewApp:
     def _open_file(self) -> None:
         path = filedialog.askopenfilename(
             title="Apri un modello 3D",
-            filetypes=[("Modelli 3D", "*.stl *.3mf"), ("STL", "*.stl"), ("3MF", "*.3mf"), ("Tutti i file", "*.*")],
+            filetypes=MODEL_FILE_TYPES,
         )
         if not path:
             return
@@ -275,7 +269,7 @@ class GPUPreviewApp:
 
     def _start_mesh_action(self, action: str) -> None:
         if not self.file_path:
-            self.status = "Apri prima un modello STL o 3MF"
+            self.status = "Apri prima un modello 3D"
             return
         if self.mesh_action_running:
             return
@@ -289,10 +283,8 @@ class GPUPreviewApp:
                 if current is not None:
                     triangles = current
                     parts = self.parts
-                elif path.lower().endswith(".stl"):
-                    triangles, parts = parse_stl(path), 1
                 else:
-                    triangles, parts = parse_3mf(path)
+                    triangles, parts = parse_model(path)
                 if len(triangles) > 200_000:
                     raise ValueError("Il controllo automatico è limitato a 200.000 triangoli per contenere l'uso di memoria. Il file originale resta invariato.")
                 if action == "inspect":
@@ -407,7 +399,7 @@ class GPUPreviewApp:
                                 is_dir = item.is_dir(follow_symlinks=True)
                             except OSError:
                                 continue
-                            if is_dir or item.name.lower().endswith((".stl", ".3mf")):
+                            if is_dir or item.name.lower().endswith(MODEL_EXTENSIONS):
                                 entries.append((item.name, item.path, is_dir))
                     entries.sort(key=lambda row: (not row[2], row[0].casefold()))
             except (OSError, PermissionError) as exc:
@@ -453,7 +445,7 @@ class GPUPreviewApp:
                                primary=(label == "Ripara"))
         search_fill = (0.09, 0.14, 0.18, 1.0) if self.search_focused else (0.07, 0.11, 0.14, 1.0)
         self._rounded_rect(panel_x + 12, 158, self.sidebar_width - 24, 32, 7, search_fill, search_fill)
-        query = self.explorer_search or "Cerca file STL o 3MF..."
+        query = self.explorer_search or "Cerca modelli 3D..."
         color = (226, 238, 242) if self.explorer_search else (123, 151, 164)
         shown_query = query[:36]
         self._draw_text(shown_query, (panel_x + 22, 167), color, self.small_font)
@@ -483,7 +475,7 @@ class GPUPreviewApp:
                 if hovered:
                     self._rect_top(panel_x + 8, y, self.sidebar_width - 16, row_height, (0.12, 0.20, 0.24, 1.0))
                 extension = os.path.splitext(name)[1].lower()
-                marker = "DIR" if is_dir else "3MF" if extension == ".3mf" else "STL"
+                marker = "DIR" if is_dir else extension[1:].upper()
                 color = (127, 210, 192) if is_dir else (190, 207, 216)
                 label = name[:34]
                 self._draw_text(f"{marker}  {label}", (panel_x + 18, y + 7), color, self.small_font)
@@ -655,7 +647,7 @@ class GPUPreviewApp:
         self._button(986, 120, f"v{self.update_available} pronta" if self.update_available else "Aggiornamenti",
                      bool(self.update_available), update=bool(self.update_available))
         self._draw_text(APP_NAME, (18, 16), (238, 246, 250), self.brand_font)
-        self._draw_text("STL / 3MF", (18, 36), (125, 160, 174), self.small_font)
+        self._draw_text("STL / 3MF / OBJ / PLY / FBX", (18, 36), (125, 160, 174), self.small_font)
         if not self.sidebar_open:
             self._panel_button(self.width - 92, 63, 80, 31, "File  >", primary=True)
         self._draw_text(self.status[:max(20, self.width // 9)], (18, self.height - 28), (174, 190, 204), self.small_font)

@@ -34,6 +34,7 @@ Le dipendenze di terze parti mantengono le rispettive licenze.
 ## Funzioni
 
 - Apertura di STL binari/ASCII e 3MF con trasformazioni e materiali di base.
+- Anteprima delle mesh poligonali OBJ, PLY e FBX in formato ASCII. L'importazione FBX mostra la geometria statica nelle coordinate della mesh; materiali, animazioni e trasformazioni di scena non vengono importati.
 - Associazione Windows per aprire STL e 3MF dal menu `Apri con`, dalla riga di comando o trascinandoli nella finestra.
 - Icona PrintView3D e miniature in Esplora file con l'anteprima geometrica del modello STL/3MF.
 - Rotazione fluida della mesh completa tramite OpenGL.
@@ -73,7 +74,7 @@ L'app controlla le release pubbliche del repository `germypan/PrintView3D`. Il p
 
 ## Esplora file e riparazione mesh
 
-- La colonna `File` a destra naviga nelle unità e nelle cartelle del computer; mostra i file STL e 3MF. La barra di ricerca filtra i nomi nella cartella corrente.
+- La colonna `File` a destra mostra i modelli STL, 3MF, OBJ, PLY e FBX. La barra di ricerca filtra i nomi nella cartella corrente.
 - `Controlla` segnala triangoli degeneri o duplicati, bordi aperti o non-manifold e problemi di orientamento.
 - `Ripara` rimuove facce degeneri e duplicate, uniforma l'orientamento e chiude solo piccoli fori planari convessi. Le aperture complesse restano intatte e vengono segnalate.
 - `Salva` esporta una nuova copia STL senza sovrascrivere l'originale. Riparando un 3MF, il progetto viene appiattito e non conserva colori, materiali o gerarchia di parti.
