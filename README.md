@@ -46,6 +46,8 @@ Le dipendenze di terze parti mantengono le rispettive licenze.
 
 ## Comandi
 
+- Apri il menu dei comandi con il pulsante blu accanto a PrintView3D o con `F10`. Le frecce e `Invio` selezionano una voce.
+
 - Trascina con il tasto sinistro sul modello per ruotare.
 - Usa la rotellina per lo zoom.
 - `Dimensioni` mostra o nasconde le quote del modello.
