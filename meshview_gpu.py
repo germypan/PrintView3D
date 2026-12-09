@@ -26,9 +26,22 @@ from stl_3mf_preview import MODEL_EXTENSIONS, MODEL_FILE_TYPES, parse_model
 from mesh_repair import inspect_mesh, repair_mesh, write_ascii_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.19"
+APP_VERSION = "1.0.20"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
+INK = (25, 41, 58)
+MUTED = (78, 99, 120)
+ACCENT = (15, 96, 165)
+PAPER = (0.95, 0.97, 0.99, 1.0)
+WHITE = (1.0, 1.0, 1.0, 1.0)
+LINE = (0.83, 0.88, 0.94, 1.0)
+ISOMETRIC_VIEW = (-36.0, -55.0, 1.0)
+FRONT_VIEW = (0.0, -90.0, 1.0)
+TOOLBAR = (
+    ("Apri modello", 116), ("Adatta", 75), ("Isometrica", 94), ("Frontale", 85),
+    ("Dimensioni", 96), ("Misura", 77), ("Azzera", 72), ("Superfici", 87),
+    ("Aggiornamenti", 124),
+)
 
 
 def resource_path(relative_path: str) -> str:
@@ -82,19 +95,22 @@ class GPUPreviewApp:
         pygame.display.set_caption(APP_NAME)
         self.clock = pygame.time.Clock()
         self.font = pygame.font.SysFont("Segoe UI", 15)
-        self.small_font = pygame.font.SysFont("Segoe UI", 12)
-        self.brand_font = pygame.font.SysFont("Segoe UI", 15, bold=True)
+        self.small_font = pygame.font.SysFont("Segoe UI", 13)
+        self.brand_font = pygame.font.SysFont("Segoe UI", 18, bold=True)
+        self.hero_font = pygame.font.SysFont("Segoe UI", 26, bold=True)
         self.triangle_count = 0
         self.parts = 0
         self.dimensions = (0.0, 0.0, 0.0)
         self.model_radius = 1.0
+        self.bed_z = -0.46
+        self.bed_span = 0.77
         self.file_path = ""
         self.vbo = 0
         self.color_vbo = 0
         self.base_color_bytes: np.ndarray | None = None
         self.surface_face_colors: np.ndarray | None = None
         self.surface_colors = False
-        self.yaw, self.pitch, self.zoom = -37.0, 26.0, 1.0
+        self.yaw, self.pitch, self.zoom = ISOMETRIC_VIEW
         self.dragging = False
         self.mouse_pos = (0, 0)
         self.measure_mode = False
@@ -130,7 +146,7 @@ class GPUPreviewApp:
         self._start_update_check()
 
     def _init_gl(self) -> None:
-        glClearColor(0.055, 0.075, 0.095, 1.0)
+        glClearColor(0.05, 0.08, 0.13, 1.0)
         glEnable(GL_DEPTH_TEST)
         glDepthFunc(GL_LEQUAL)
         glEnable(GL_MULTISAMPLE)
@@ -177,6 +193,8 @@ class GPUPreviewApp:
         center = (low + high) * 0.5
         radius = max(float(np.linalg.norm(high - low)) * 0.5, 1e-8)
         self.model_radius = radius
+        self.bed_z = float((low[2] - center[2]) / radius) - 0.012
+        self.bed_span = max(0.63, float(max(high[:2] - low[:2])) / (2 * radius) + 0.08)
         self.dimensions = tuple(float(v) for v in (high - low))
         faces = (faces - center) / radius
 
@@ -234,7 +252,7 @@ class GPUPreviewApp:
         self.triangle_count = len(triangles)
         self.parts = parts
         self.file_path = path
-        self.zoom, self.yaw, self.pitch = 1.0, -37.0, 26.0
+        self.yaw, self.pitch, self.zoom = ISOMETRIC_VIEW
         dims = high - low
         self.measure_points.clear()
         self.status = f"{ext[1:].upper()}  |  {self.triangle_count:,} facce complete  |  {parts} parti"
@@ -424,64 +442,67 @@ class GPUPreviewApp:
     def _panel_button(self, x: int, y: int, width: int, height: int, label: str,
                       active: bool = False, primary: bool = False) -> None:
         hovered = x <= self.mouse_pos[0] < x + width and y <= self.mouse_pos[1] < y + height
-        fill = (0.10, 0.39, 0.36, 1.0) if primary and hovered else (0.08, 0.31, 0.30, 1.0) if primary else (
-            (0.15, 0.25, 0.29, 1.0) if hovered or active else (0.10, 0.15, 0.19, 1.0))
-        border = (0.22, 0.70, 0.64, 1.0) if active or primary else (0.25, 0.34, 0.39, 1.0)
-        self._rounded_rect(x, y, width, height, 7, fill, fill)
-        rendered = self.small_font.render(label, True, (225, 238, 240))
-        self._draw_text(label, (x + (width - rendered.get_width()) // 2, y + (height - rendered.get_height()) // 2),
-                        (225, 238, 240), self.small_font)
+        if primary:
+            fill = (0.06, 0.32, 0.63, 1.0) if hovered else (0.08, 0.39, 0.72, 1.0)
+            color = (255, 255, 255)
+        elif active or hovered:
+            fill, color = (0.84, 0.91, 0.99, 1.0), ACCENT
+        else:
+            fill, color = (0.90, 0.93, 0.97, 1.0), INK
+        self._label_button(x, y, width, height, label, fill, color)
 
     def _draw_sidebar(self) -> None:
         panel_x = self.width - self.sidebar_width
-        self._rect_top(panel_x, 58, self.sidebar_width, self.height - 100, (0.055, 0.075, 0.095, 0.98))
-        self._draw_text("Esplora file", (panel_x + 16, 68), (232, 242, 245), self.brand_font)
-        self._panel_button(panel_x + self.sidebar_width - 44, 64, 30, 28, "X")
-        self._draw_text("MODELLO", (panel_x + 14, 101), (122, 169, 180), self.small_font)
+        self._rect_top(panel_x, 58, self.sidebar_width, self.height - 100, PAPER)
+        self._rect_top(panel_x, 58, 1, self.height - 100, LINE)
+        self._draw_text("Esplora file", (panel_x + 16, 67), INK, self.brand_font)
+        self._panel_button(panel_x + self.sidebar_width - 44, 64, 30, 28, "×")
+        self._draw_text("STRUMENTI MESH", (panel_x + 14, 101), MUTED, self.small_font)
         actions = (("Controlla", 14), ("Ripara", 111), ("Salva", 208))
         for label, offset in actions:
             self._panel_button(panel_x + offset, 119, 88, 30, label,
                                active=(label == "Salva" and self.repaired_triangles is not None),
                                primary=(label == "Ripara"))
-        search_fill = (0.09, 0.14, 0.18, 1.0) if self.search_focused else (0.07, 0.11, 0.14, 1.0)
-        self._rounded_rect(panel_x + 12, 158, self.sidebar_width - 24, 32, 7, search_fill, search_fill)
+        search_fill = (0.85, 0.92, 1.0, 1.0) if self.search_focused else WHITE
+        self._rounded_rect(panel_x + 12, 158, self.sidebar_width - 24, 32, 16, search_fill)
         query = self.explorer_search or "Cerca modelli 3D..."
-        color = (226, 238, 242) if self.explorer_search else (123, 151, 164)
+        color = INK if self.explorer_search else MUTED
         shown_query = query[:36]
         self._draw_text(shown_query, (panel_x + 22, 167), color, self.small_font)
         self._panel_button(panel_x + 12, 198, 92, 26, "Questo PC", active=not self.explorer_current_dir)
         if self.explorer_current_dir:
-            self._panel_button(panel_x + 111, 198, 32, 26, "UP")
+            self._panel_button(panel_x + 111, 198, 32, 26, "↑")
             path_label = self.explorer_current_dir
         else:
-            path_label = "Unita disponibili"
+            path_label = "Unità disponibili"
         available = max(6, (self.sidebar_width - 168) // 7)
         if len(path_label) > available:
             path_label = "." + path_label[-(available - 1):]
-        self._draw_text(path_label, (panel_x + 151, 205), (145, 169, 180), self.small_font)
+        self._draw_text(path_label, (panel_x + 151, 205), MUTED, self.small_font)
         visible = [entry for entry in self.explorer_entries if not self.explorer_search or self.explorer_search.casefold() in entry[0].casefold()]
         list_top, row_height = 232, 27
         list_bottom = self.height - 52
         max_rows = max(0, (list_bottom - list_top) // row_height)
         if self.explorer_loading:
-            self._draw_text("Lettura cartella...", (panel_x + 16, list_top + 9), (145, 169, 180), self.small_font)
+            self._draw_text("Lettura cartella...", (panel_x + 16, list_top + 9), MUTED, self.small_font)
         elif not visible:
-            self._draw_text("Nessun file o cartella", (panel_x + 16, list_top + 9), (145, 169, 180), self.small_font)
+            self._draw_text("Nessun file o cartella", (panel_x + 16, list_top + 9), MUTED, self.small_font)
         else:
             rows = visible[self.explorer_scroll:self.explorer_scroll + max_rows]
             for index, (name, _, is_dir) in enumerate(rows):
                 y = list_top + index * row_height
                 hovered = panel_x + 8 <= self.mouse_pos[0] < self.width - 8 and y <= self.mouse_pos[1] < y + row_height
                 if hovered:
-                    self._rect_top(panel_x + 8, y, self.sidebar_width - 16, row_height, (0.12, 0.20, 0.24, 1.0))
+                    self._rounded_rect(panel_x + 8, y, self.sidebar_width - 16, row_height, 8, (0.87, 0.92, 0.99, 1.0))
                 extension = os.path.splitext(name)[1].lower()
                 marker = "DIR" if is_dir else extension[1:].upper()
-                color = (127, 210, 192) if is_dir else (190, 207, 216)
-                label = name[:34]
-                self._draw_text(f"{marker}  {label}", (panel_x + 18, y + 7), color, self.small_font)
+                self._label_button(panel_x + 16, y + 4, 36, 19, marker,
+                                   (0.87, 0.92, 0.99, 1.0), ACCENT)
+                label = self._fit_text(name, self.sidebar_width - 76, self.font)
+                self._draw_text(label, (panel_x + 62, y + 3), INK, self.font)
             if len(visible) > max_rows and max_rows > 0:
                 self._draw_text(f"{self.explorer_scroll + 1}-{min(self.explorer_scroll + max_rows, len(visible))} di {len(visible)}",
-                                (panel_x + 16, list_bottom - 15), (114, 142, 154), self.small_font)
+                                (panel_x + 16, list_bottom - 15), MUTED, self.small_font)
 
     def _sidebar_click(self, position: tuple[int, int]) -> bool:
         if not self.sidebar_open:
@@ -554,6 +575,8 @@ class GPUPreviewApp:
         self.explorer_scroll = max(0, min(max(0, len(visible) - row_count), self.explorer_scroll - amount))
 
     def _draw_text(self, text: str, pos: tuple[int, int], color: tuple[int, int, int], font: pygame.font.Font) -> None:
+        if not text:
+            return
         surface = font.render(text, True, color)
         data = pygame.image.tostring(surface, "RGBA", True)
         glWindowPos2i(pos[0], self.height - pos[1] - surface.get_height())
@@ -568,8 +591,7 @@ class GPUPreviewApp:
         glEnd()
 
     def _rounded_rect(self, x: int, y: int, width: int, height: int, radius: int,
-                      fill: tuple[float, float, float, float],
-                      border: tuple[float, float, float, float]) -> None:
+                      fill: tuple[float, float, float, float]) -> None:
         corners = (
             (x + width - radius, y + radius, -90, 0),
             (x + width - radius, y + height - radius, 0, 90),
@@ -591,31 +613,81 @@ class GPUPreviewApp:
         glVertex2f(*vertices[0])
         glEnd()
 
-    def _button(self, x: int, width: int, label: str, active: bool = False,
-                primary: bool = False, update: bool = False) -> None:
-        y, height = 11, 36
-        hovered = x <= self.mouse_pos[0] < x + width and y <= self.mouse_pos[1] < y + height
-        if primary:
-            fill = (0.32, 0.82, 0.73, 1.0) if hovered else (0.25, 0.72, 0.64, 1.0)
-            border = (0.57, 0.96, 0.88, 1.0)
-            text_color = (10, 34, 35)
-        elif update:
-            fill = (0.40, 0.31, 0.15, 1.0) if hovered else (0.30, 0.24, 0.13, 1.0)
-            border = (0.86, 0.67, 0.30, 1.0)
-            text_color = (255, 224, 159)
-        elif active:
-            fill = (0.09, 0.29, 0.29, 1.0) if not hovered else (0.11, 0.37, 0.35, 1.0)
-            border = (0.25, 0.72, 0.64, 1.0)
-            text_color = (145, 245, 220)
-        else:
-            fill = (0.12, 0.17, 0.22, 1.0) if not hovered else (0.18, 0.25, 0.31, 1.0)
-            border = (0.22, 0.30, 0.36, 1.0) if not hovered else (0.33, 0.55, 0.58, 1.0)
-            text_color = (215, 226, 236)
-        self._rounded_rect(x, y, width, height, 9, fill, fill)
-        text_surface = self.small_font.render(label, True, text_color)
-        tx = x + (width - text_surface.get_width()) // 2
-        ty = y + (height - text_surface.get_height()) // 2
-        self._draw_text(label, (tx, ty), text_color, self.small_font)
+    @staticmethod
+    def _fit_text(text: str, width: int, font: pygame.font.Font) -> str:
+        if font.size(text)[0] <= width:
+            return text
+        while text and font.size(text + "…")[0] > width:
+            text = text[:-1]
+        return text + "…" if text else ""
+
+    def _label_button(self, x, y, width, height, label, fill, color) -> None:
+        self._rounded_rect(x, y, width, height, min(height // 2, width // 2), fill)
+        label = self._fit_text(label, width - 8, self.small_font)
+        if label:
+            tw, th = self.small_font.size(label)
+            self._draw_text(label, (x + (width - tw) // 2, y + (height - th) // 2), color, self.small_font)
+
+    def _toolbar_layout(self):
+        left = 173 if self.width >= 880 else 145 if self.width >= 640 else 6
+        gap = 5
+        usable = max(0, self.width - left - 12 - gap * (len(TOOLBAR) - 1))
+        total = sum(width for _, width in TOOLBAR)
+        scale = min(1.0, usable / total)
+        x = left
+        for label, preferred in TOOLBAR:
+            width = max(1, round(preferred * scale))
+            yield label, x, width
+            x += width + gap
+
+    def _draw_toolbar(self) -> None:
+        self._rect_top(0, 0, self.width, 58, WHITE)
+        self._rect_top(0, 57, self.width, 1, LINE)
+        if self.width >= 640:
+            self._rounded_rect(14, 14, 29, 29, 8, (0.08, 0.39, 0.72, 1.0))
+            for row, inset in enumerate((8, 6, 8)):
+                self._rect_top(14 + inset, 21 + row * 5, 29 - 2 * inset, 2, WHITE)
+            self._draw_text("PrintView3D", (50, 19), INK, self.font if self.width < 880 else self.brand_font)
+        active = {"Dimensioni": self.show_dimensions, "Misura": self.measure_mode,
+                  "Azzera": bool(self.measure_points), "Superfici": self.surface_colors}
+        for label, x, width in self._toolbar_layout():
+            hovered = x <= self.mouse_pos[0] < x + width and 11 <= self.mouse_pos[1] < 47
+            if label == "Apri modello":
+                fill = (0.06, 0.32, 0.63, 1.0) if hovered else (0.08, 0.39, 0.72, 1.0)
+                color = (255, 255, 255)
+            elif label == "Aggiornamenti" and self.update_available:
+                fill, color = (1.0, 0.88, 0.68, 1.0), (89, 49, 0)
+                label = f"v{self.update_available} pronta"
+            elif hovered or active.get(label):
+                fill, color = (0.85, 0.92, 0.99, 1.0), ACCENT
+            else:
+                fill, color = PAPER, INK
+            self._label_button(x, 11, width, 36, label, fill, color)
+
+    def _draw_print_bed(self) -> None:
+        glDisable(GL_LIGHTING)
+        glDepthMask(GL_FALSE)
+        span = self.bed_span
+        z = self.bed_z
+        glColor3f(0.075, 0.125, 0.19)
+        glBegin(GL_QUADS)
+        for x, y in ((-span, -span), (span, -span), (span, span), (-span, span)):
+            glVertex3f(x, y, z)
+        glEnd()
+        glBegin(GL_LINES)
+        for index in range(-10, 11):
+            point = index * span / 10
+            glColor3f(*(0.19, 0.34, 0.49) if index % 5 == 0 else (0.12, 0.21, 0.31))
+            glVertex3f(point, -span, z)
+            glVertex3f(point, span, z)
+            glVertex3f(-span, point, z)
+            glVertex3f(span, point, z)
+        glColor3f(0.93, 0.52, 0.25)
+        glVertex3f(-span, -span, z)
+        glVertex3f(span, -span, z)
+        glEnd()
+        glDepthMask(GL_TRUE)
+        glEnable(GL_LIGHTING)
 
     def _draw_overlay(self) -> None:
         glViewport(0, 0, self.width, self.height)
@@ -630,30 +702,27 @@ class GPUPreviewApp:
         glMatrixMode(GL_MODELVIEW)
         glPushMatrix()
         glLoadIdentity()
-        glColor4f(0.08, 0.11, 0.14, 0.96)
-        glBegin(GL_QUADS)
-        glVertex2f(0, self.height - 58); glVertex2f(self.width, self.height - 58)
-        glVertex2f(self.width, self.height); glVertex2f(0, self.height)
-        glVertex2f(0, 0); glVertex2f(self.width, 0); glVertex2f(self.width, 42); glVertex2f(0, 42)
-        glEnd()
-        self._button(170, 88, "Apri modello", primary=True)
-        self._button(266, 84, "Adatta")
-        self._button(358, 102, "Isometrica")
-        self._button(468, 96, "Frontale")
-        self._button(572, 118, "Dimensioni", self.show_dimensions)
-        self._button(698, 86, "Misura", self.measure_mode)
-        self._button(792, 80, "Azzera", bool(self.measure_points))
-        self._button(880, 98, "Superfici", self.surface_colors)
-        self._button(986, 120, f"v{self.update_available} pronta" if self.update_available else "Aggiornamenti",
-                     bool(self.update_available), update=bool(self.update_available))
-        self._draw_text(APP_NAME, (18, 16), (238, 246, 250), self.brand_font)
-        self._draw_text("STL / 3MF / OBJ / PLY / FBX", (18, 36), (125, 160, 174), self.small_font)
+        self._draw_toolbar()
+        self._rect_top(0, self.height - 42, self.width, 42, WHITE)
+        self._rect_top(0, self.height - 42, self.width, 1, LINE)
         if not self.sidebar_open:
-            self._panel_button(self.width - 92, 63, 80, 31, "File  >", primary=True)
-        self._draw_text(self.status[:max(20, self.width // 9)], (18, self.height - 28), (174, 190, 204), self.small_font)
-        if self.surface_colors and self.triangle_count:
-            lx = max(270, self.width - 205)
-            self._rect_top(lx, 70, 190, 148, (0.08, 0.11, 0.14, 0.94))
+            self._panel_button(self.width - 92, 63, 80, 31, "File  ›", primary=True)
+        status = self._fit_text(self.status, self.width - 104, self.small_font)
+        self._draw_text(status, (18, self.height - 28), MUTED, self.small_font)
+        self._draw_text(f"v{APP_VERSION}", (max(0, self.width - 75), self.height - 28), ACCENT, self.small_font)
+        view_width = self.width - (self.sidebar_width if self.sidebar_open else 0)
+        if not self.triangle_count and view_width >= 300 and self.height >= 330:
+            empty_y = max(76, self.height // 3 - 44)
+            for label, font, color, offset in (
+                ("Apri un modello 3D", self.hero_font, (238, 246, 255), 0),
+                ("Trascina un file qui o usa Apri modello", self.font, (173, 194, 219), 36),
+                ("STL · 3MF · OBJ · PLY · FBX", self.small_font, (140, 171, 210), 63),
+            ):
+                width = font.size(label)[0]
+                self._draw_text(label, ((view_width - width) // 2, empty_y + offset), color, font)
+        if self.surface_colors and self.triangle_count and view_width >= 455:
+            lx = max(12, view_width - 205)
+            self._rounded_rect(lx, 70, 190, 148, 14, (0.10, 0.16, 0.24, 0.96))
             self._draw_text("SUPERFICI", (lx + 12, 80), (218, 228, 237), self.small_font)
             legend = (
                 ((67, 196, 159), "Pareti curve"),
@@ -667,16 +736,18 @@ class GPUPreviewApp:
                 row_y = 101 + i * 18
                 self._rect_top(lx + 12, row_y + 2, 12, 12, (*[c / 255.0 for c in color], 1.0))
                 self._draw_text(label, (lx + 34, row_y), (218, 228, 237), self.small_font)
-        if self.show_dimensions and self.triangle_count:
-            self._rect_top(16, 70, 235, 108, (0.08, 0.11, 0.14, 0.94))
+        if self.show_dimensions and self.triangle_count and view_width >= 260:
+            self._rounded_rect(16, 70, 235, 108, 14, (0.10, 0.16, 0.24, 0.96))
             self._draw_text("DIMENSIONI MODELLO", (29, 82), (115, 235, 216), self.small_font)
             labels = ("Larghezza", "Profondità", "Altezza")
             for i, label in enumerate(labels):
                 self._draw_text(f"{label}: {self.dimensions[i]:.2f} mm", (29, 108 + i * 19), (218, 228, 237), self.small_font)
-        if self.measure_mode:
+        if self.measure_mode and view_width >= 160:
             prompt = "Clicca due o più punti sul modello; premi Azzera per ricominciare" if self.measure_points else "Clicca un punto visibile del modello, poi il secondo punto"
-            self._rect_top(16, 188, 440, 32, (0.08, 0.22, 0.22, 0.94))
-            self._draw_text(prompt, (28, 197), (150, 238, 221), self.small_font)
+            prompt_width = min(440, view_width - 32)
+            self._rounded_rect(16, 188, prompt_width, 32, 16, (0.09, 0.25, 0.41, 0.96))
+            self._draw_text(self._fit_text(prompt, prompt_width - 24, self.small_font),
+                            (28, 197), (183, 219, 255), self.small_font)
         if self.sidebar_open:
             self._draw_sidebar()
         glPopMatrix()
@@ -687,16 +758,20 @@ class GPUPreviewApp:
         glEnable(GL_DEPTH_TEST)
         glEnable(GL_LIGHTING)
 
+    def _apply_view(self) -> None:
+        glLoadIdentity()
+        glScalef(self.zoom, self.zoom, self.zoom)
+        glRotatef(self.pitch, 1, 0, 0)
+        glRotatef(self.yaw, 0, 0, 1)
+
     def _render(self) -> None:
         view_width = self.width - (self.sidebar_width if self.sidebar_open else 0)
         glViewport(0, 0, self.width, self.height)
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         glViewport(0, 0, view_width, self.height)
         self._set_projection()
-        glLoadIdentity()
-        glScalef(self.zoom, self.zoom, self.zoom)
-        glRotatef(self.pitch, 1, 0, 0)
-        glRotatef(self.yaw, 0, 1, 0)
+        self._apply_view()
+        self._draw_print_bed()
         if self.vbo:
             glBindBuffer(GL_ARRAY_BUFFER, self.vbo)
             glEnableClientState(GL_VERTEX_ARRAY)
@@ -761,10 +836,7 @@ class GPUPreviewApp:
         glViewport(0, 0, view_width, self.height)
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         self._set_projection()
-        glLoadIdentity()
-        glScalef(self.zoom, self.zoom, self.zoom)
-        glRotatef(self.pitch, 1, 0, 0)
-        glRotatef(self.yaw, 0, 1, 0)
+        self._apply_view()
         if self.vbo:
             glBindBuffer(GL_ARRAY_BUFFER, self.vbo)
             glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_NORMAL_ARRAY); glEnableClientState(GL_COLOR_ARRAY)
@@ -786,25 +858,29 @@ class GPUPreviewApp:
         segment_text = " / ".join(f"{i + 1}-{i + 2}: {d:.2f}" for i, d in enumerate(segments))
         self.status = f"Misura {len(self.measure_points)} punti | Totale: {total:.2f} mm | Tratti: {segment_text} mm"
 
-    def _toolbar_click(self, x: int) -> bool:
-        if 170 <= x < 258:
+    def _toolbar_click(self, position: tuple[int, int]) -> bool:
+        x, y = position
+        if not 11 <= y < 47:
+            return False
+        label = next((name for name, left, width in self._toolbar_layout() if left <= x < left + width), "")
+        if label == "Apri modello":
             self._open_file()
-        elif 266 <= x < 350:
+        elif label == "Adatta":
             self.zoom = 1.0
-        elif 358 <= x < 460:
-            self.yaw, self.pitch, self.zoom = -37.0, 26.0, 1.0
-        elif 468 <= x < 564:
-            self.yaw, self.pitch, self.zoom = 0.0, 0.0, 1.0
-        elif 572 <= x < 690:
+        elif label == "Isometrica":
+            self.yaw, self.pitch, self.zoom = ISOMETRIC_VIEW
+        elif label == "Frontale":
+            self.yaw, self.pitch, self.zoom = FRONT_VIEW
+        elif label == "Dimensioni":
             self.show_dimensions = not self.show_dimensions
-        elif 698 <= x < 784:
+        elif label == "Misura":
             self.measure_mode = not self.measure_mode
-        elif 792 <= x < 872:
+        elif label == "Azzera":
             self.measure_points.clear()
             self.status = f"{os.path.splitext(self.file_path)[1][1:].upper()}  |  {self.triangle_count:,} facce complete  |  {self.parts} parti" if self.file_path else "Nessuna misura"
-        elif 880 <= x < 978:
+        elif label == "Superfici":
             self._toggle_surface_colors()
-        elif 986 <= x < 1106:
+        elif label == "Aggiornamenti":
             if self.update_available:
                 if getattr(sys, "frozen", False) and self.update_asset_url and self.update_digest:
                     self._start_update_download()
@@ -1023,9 +1099,9 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                     elif event.key == pygame.K_f:
                         self.zoom = 1.0
                     elif event.key == pygame.K_1:
-                        self.yaw, self.pitch, self.zoom = -37.0, 26.0, 1.0
+                        self.yaw, self.pitch, self.zoom = ISOMETRIC_VIEW
                     elif event.key == pygame.K_2:
-                        self.yaw, self.pitch, self.zoom = 0.0, 0.0, 1.0
+                        self.yaw, self.pitch, self.zoom = FRONT_VIEW
                     elif event.key == pygame.K_m:
                         self.measure_mode = not self.measure_mode
                     elif event.key == pygame.K_d:
@@ -1043,7 +1119,7 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                         if self._sidebar_click(event.pos):
                             pass
                         elif event.pos[1] < 58:
-                            self._toolbar_click(event.pos[0])
+                            self._toolbar_click(event.pos)
                         elif self.measure_mode:
                             self._pick_point(event.pos)
                         else:
@@ -1058,7 +1134,7 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                 elif event.type == pygame.MOUSEMOTION and self.dragging:
                     dx, dy = event.pos[0] - self.last_mouse[0], event.pos[1] - self.last_mouse[1]
                     self.yaw += dx * 0.45
-                    self.pitch = max(-89.0, min(89.0, self.pitch + dy * 0.45))
+                    self.pitch = max(-178.0, min(-2.0, self.pitch + dy * 0.45))
                     self.last_mouse = event.pos
                 elif event.type == pygame.MOUSEMOTION:
                     self.mouse_pos = event.pos
