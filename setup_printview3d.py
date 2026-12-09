@@ -99,18 +99,18 @@ def register_file_types(target: Path) -> None:
 
 
 def register_thumbnail_provider(dll_path: Path) -> None:
-    clsid_key = rf"Software\Classes\CLSID\{THUMBNAIL_CLSID}"
+    clsid_key = rf"CLSID\{THUMBNAIL_CLSID}"
     inproc_key = clsid_key + r"\InprocServer32"
     assembly = "PrintView3D.Thumbnail, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
     class_name = "PrintView3D.Thumbnail.ThumbnailProvider"
     set_user_registry_value(clsid_key, "", "PrintView3D.ThumbnailProvider")
-    set_user_registry_value(clsid_key, "Class", class_name)
-    set_user_registry_value(clsid_key, "Assembly", assembly)
-    set_user_registry_value(clsid_key, "RuntimeVersion", "v4.0.30319")
-    set_user_registry_value(clsid_key, "CodeBase", dll_path.resolve().as_uri())
     set_user_registry_value(clsid_key + r"\ProgID", "", "PrintView3D.ThumbnailProvider")
     set_user_registry_value(inproc_key, "", "mscoree.dll")
     set_user_registry_value(inproc_key, "ThreadingModel", "Apartment")
+    set_user_registry_value(inproc_key, "Class", class_name)
+    set_user_registry_value(inproc_key, "Assembly", assembly)
+    set_user_registry_value(inproc_key, "RuntimeVersion", "v4.0.30319")
+    set_user_registry_value(inproc_key, "CodeBase", dll_path.resolve().as_uri())
     try:
         import ctypes
         ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
