@@ -26,15 +26,19 @@ from stl_3mf_preview import MODEL_EXTENSIONS, MODEL_FILE_TYPES, parse_model
 from mesh_repair import inspect_mesh, repair_mesh, write_ascii_stl
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.22"
+APP_VERSION = "1.0.23"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
-INK = (25, 41, 58)
-MUTED = (78, 99, 120)
-ACCENT = (15, 96, 165)
-PAPER = (0.95, 0.97, 0.99, 1.0)
+INK = (239, 242, 248)
+MUTED = (166, 177, 194)
+ACCENT = (112, 181, 255)
+PAPER = (0.072, 0.081, 0.099, 1.0)
+CHROME = (0.058, 0.065, 0.081, 1.0)
+CANVAS = (0.046, 0.054, 0.071, 1.0)
+CARD = (0.103, 0.118, 0.146, 1.0)
+LINE = (0.16, 0.18, 0.22, 1.0)
+SELECTED = (0.13, 0.21, 0.32, 1.0)
 WHITE = (1.0, 1.0, 1.0, 1.0)
-LINE = (0.83, 0.88, 0.94, 1.0)
 ISOMETRIC_VIEW = (-36.0, -55.0, 1.0)
 FRONT_VIEW = (0.0, -90.0, 1.0)
 MENU_BUTTON = pygame.Rect(15, 11, 38, 36)
@@ -164,7 +168,7 @@ class GPUPreviewApp:
         self._start_update_check()
 
     def _init_gl(self) -> None:
-        glClearColor(0.89, 0.93, 0.97, 1.0)
+        glClearColor(*CANVAS)
         glEnable(GL_DEPTH_TEST)
         glDepthFunc(GL_LEQUAL)
         glEnable(GL_MULTISAMPLE)
@@ -464,9 +468,9 @@ class GPUPreviewApp:
             fill = (0.06, 0.32, 0.63, 1.0) if hovered else (0.08, 0.39, 0.72, 1.0)
             color = (255, 255, 255)
         elif active or hovered:
-            fill, color = (0.84, 0.91, 0.99, 1.0), ACCENT
+            fill, color = SELECTED, ACCENT
         else:
-            fill, color = (0.90, 0.93, 0.97, 1.0), INK
+            fill, color = CARD, INK
         self._label_button(x, y, width, height, label, fill, color)
 
     def _draw_sidebar(self) -> None:
@@ -475,24 +479,22 @@ class GPUPreviewApp:
         self._rect_top(panel_x, 58, 1, self.height - 100, LINE)
         self._draw_text("Esplora file", (panel_x + 17, 74), INK, self.brand_font)
         self._panel_button(panel_x + self.sidebar_width - 44, 71, 30, 28, "×")
-        search_fill = (0.85, 0.92, 1.0, 1.0) if self.search_focused else WHITE
-        self._rounded_rect(panel_x + 12, 106, self.sidebar_width - 24, 34, 8, search_fill)
-        query = self.explorer_search or "Cerca modelli 3D..."
-        color = INK if self.explorer_search else MUTED
-        shown_query = self._fit_text(query, self.sidebar_width - 48, self.small_font)
-        self._draw_text(shown_query, (panel_x + 22, 115), color, self.small_font)
-        self._panel_button(panel_x + 12, 148, 92, 26, "Questo PC", active=not self.explorer_current_dir)
+        header_search = self._header_search_rect()
+        navigation_y = 106 if header_search else 148
+        if not header_search:
+            self._draw_search(pygame.Rect(panel_x + 12, 106, self.sidebar_width - 24, 34))
+        self._panel_button(panel_x + 12, navigation_y, 92, 26, "Questo PC", active=not self.explorer_current_dir)
         if self.explorer_current_dir:
-            self._panel_button(panel_x + 111, 148, 32, 26, "↑")
+            self._panel_button(panel_x + 111, navigation_y, 32, 26, "↑")
             path_label = self.explorer_current_dir
         else:
             path_label = "Unità disponibili"
         available = max(6, (self.sidebar_width - 168) // 7)
         if len(path_label) > available:
             path_label = "." + path_label[-(available - 1):]
-        self._draw_text(path_label, (panel_x + 151, 154), MUTED, self.small_font)
+        self._draw_text(path_label, (panel_x + 151, navigation_y + 6), MUTED, self.small_font)
         visible = [entry for entry in self.explorer_entries if not self.explorer_search or self.explorer_search.casefold() in entry[0].casefold()]
-        list_top, row_height = FILE_LIST_TOP, FILE_ROW_HEIGHT
+        list_top, row_height = self._file_list_top(), FILE_ROW_HEIGHT
         list_bottom = self.height - 52
         max_rows = max(0, (list_bottom - list_top) // row_height)
         if self.explorer_loading:
@@ -505,11 +507,11 @@ class GPUPreviewApp:
                 y = list_top + index * row_height
                 hovered = panel_x + 8 <= self.mouse_pos[0] < self.width - 8 and y <= self.mouse_pos[1] < y + row_height
                 if hovered:
-                    self._rounded_rect(panel_x + 8, y, self.sidebar_width - 16, row_height, 8, (0.87, 0.92, 0.99, 1.0))
+                    self._rounded_rect(panel_x + 8, y, self.sidebar_width - 16, row_height, 8, SELECTED)
                 extension = os.path.splitext(name)[1].lower()
                 marker = "DIR" if is_dir else extension[1:].upper()
                 self._label_button(panel_x + 16, y + 4, 36, 19, marker,
-                                   (0.87, 0.92, 0.99, 1.0), ACCENT)
+                                   SELECTED, ACCENT)
                 label = self._fit_text(name, self.sidebar_width - 76, self.font)
                 self._draw_text(label, (panel_x + 62, y + 3), INK, self.font)
             if len(visible) > max_rows and max_rows > 0:
@@ -536,17 +538,16 @@ class GPUPreviewApp:
                 self.search_focused = False
                 pygame.key.stop_text_input()
             return False
-        if not 106 <= y < 140 and self.search_focused:
-            self.search_focused = False
-            pygame.key.stop_text_input()
+        header_search = self._header_search_rect()
+        navigation_y = 106 if header_search else 148
         if 71 <= y < 99 and self.width - 44 <= x < self.width - 14:
             self.sidebar_open = False
             self.search_focused = False
             pygame.key.stop_text_input()
-        elif 106 <= y < 140 and panel_x + 12 <= x < self.width - 12:
+        elif not header_search and 106 <= y < 140 and panel_x + 12 <= x < self.width - 12:
             self.search_focused = True
             pygame.key.start_text_input()
-        elif 148 <= y < 174:
+        elif navigation_y <= y < navigation_y + 26:
             if panel_x + 12 <= x < panel_x + 104:
                 self.explorer_search = ""
                 self.search_focused = False
@@ -557,9 +558,9 @@ class GPUPreviewApp:
                 if parent == self.explorer_current_dir or (os.name == "nt" and len(parent) == 2):
                     parent = ""
                 self._refresh_explorer(parent)
-        elif FILE_LIST_TOP <= y < self.height - 52:
+        elif self._file_list_top() <= y < self.height - 52:
             visible = [entry for entry in self.explorer_entries if not self.explorer_search or self.explorer_search.casefold() in entry[0].casefold()]
-            index = self.explorer_scroll + (y - FILE_LIST_TOP) // FILE_ROW_HEIGHT
+            index = self.explorer_scroll + (y - self._file_list_top()) // FILE_ROW_HEIGHT
             if 0 <= index < len(visible):
                 _, path, is_dir = visible[index]
                 if is_dir:
@@ -576,7 +577,7 @@ class GPUPreviewApp:
 
     def _sidebar_scroll(self, amount: int) -> None:
         visible = [entry for entry in self.explorer_entries if not self.explorer_search or self.explorer_search.casefold() in entry[0].casefold()]
-        row_count = max(1, (self.height - 52 - FILE_LIST_TOP) // FILE_ROW_HEIGHT)
+        row_count = max(1, (self.height - 52 - self._file_list_top()) // FILE_ROW_HEIGHT)
         self.explorer_scroll = max(0, min(max(0, len(visible) - row_count), self.explorer_scroll - amount))
 
     def _draw_text(self, text: str, pos: tuple[int, int], color: tuple[int, int, int], font: pygame.font.Font) -> None:
@@ -633,39 +634,82 @@ class GPUPreviewApp:
             tw, th = self.small_font.size(label)
             self._draw_text(label, (x + (width - tw) // 2, y + (height - th) // 2), color, self.small_font)
 
-    def _draw_wordmark(self, x: int, center_y: int) -> int:
+    def _draw_wordmark(self, x: int, center_y: int) -> None:
         font = self.wordmark_font
         prefix, suffix = APP_NAME[:-2], APP_NAME[-2:]
         width, height = font.size(prefix)
         self._draw_text(prefix, (x, center_y - height // 2), INK, font)
         badge_x = x + width + 6
         badge_y = center_y - 15
-        self._rounded_rect(badge_x + 2, badge_y + 5, 38, 27, 8, (0.75, 0.87, 0.98, 1.0))
-        self._rounded_rect(badge_x + 1, badge_y + 3, 38, 27, 8, (0.44, 0.68, 0.91, 1.0))
+        self._rounded_rect(badge_x + 2, badge_y + 5, 38, 27, 8, (0.21, 0.40, 0.62, 1.0))
+        self._rounded_rect(badge_x + 1, badge_y + 3, 38, 27, 8, (0.19, 0.47, 0.76, 1.0))
         self._rounded_rect(badge_x, badge_y, 38, 27, 8, (0.06, 0.32, 0.67, 1.0))
         suffix_width, suffix_height = self.wordmark_suffix_font.size(suffix)
         self._draw_text(suffix, (badge_x + (38 - suffix_width) // 2,
                                 badge_y + (27 - suffix_height) // 2),
                         (255, 255, 255), self.wordmark_suffix_font)
-        return badge_x + 40
+
+    def _header_search_rect(self):
+        if self.width < 525:
+            return None
+        width = min(360, self.width - 280)
+        return pygame.Rect(max(242, (self.width - width) // 2), 11, width, 36)
+
+    def _file_list_top(self) -> int:
+        return FILE_LIST_TOP - 42 if self._header_search_rect() else FILE_LIST_TOP
+
+    def _draw_search(self, rect: pygame.Rect) -> None:
+        self._rounded_rect(*rect, 10, SELECTED if self.search_focused else CARD)
+        x, y = rect.x + 17, rect.centery
+        glColor3f(0.65, 0.71, 0.80)
+        glBegin(GL_LINE_LOOP)
+        for step in range(16):
+            angle = step * math.tau / 16
+            glVertex2f(x + 5 * math.cos(angle), self.height - y - 5 * math.sin(angle))
+        glEnd()
+        glBegin(GL_LINES)
+        glVertex2f(x + 4, self.height - y - 4)
+        glVertex2f(x + 8, self.height - y - 8)
+        glEnd()
+        query = self.explorer_search or "Cerca modelli nella cartella"
+        text = self._fit_text(query, rect.width - 45, self.small_font)
+        self._draw_text(text, (rect.x + 34, rect.centery - 9),
+                        INK if self.explorer_search else MUTED, self.small_font)
+
+    def _search_click(self, position: tuple[int, int]) -> bool:
+        rect = self._header_search_rect()
+        if rect and rect.collidepoint(position):
+            if not self.sidebar_open:
+                self.sidebar_open = True
+                self._refresh_explorer()
+            self.search_focused = True
+            pygame.key.start_text_input()
+            return True
+        if self.search_focused:
+            self.search_focused = False
+            pygame.key.stop_text_input()
+        return False
 
     def _draw_titlebar(self) -> None:
-        self._rect_top(0, 0, self.width, 58, WHITE)
+        self._rect_top(0, 0, self.width, 58, CHROME)
         self._rect_top(0, 57, self.width, 1, LINE)
         button = MENU_BUTTON
         highlighted = self.menu_open or button.collidepoint(self.mouse_pos)
-        fill = (0.03, 0.30, 0.63, 1.0) if highlighted else (0.04, 0.36, 0.71, 1.0)
+        fill = (0.08, 0.40, 0.74, 1.0) if highlighted else (0.07, 0.29, 0.55, 1.0)
         self._rounded_rect(*button, 9, fill)
         for y in (22, 28, 34):
             self._rounded_rect(button.x + 10, y, 18, 2, 1, WHITE)
-        brand_right = self._draw_wordmark(66, 29)
+        self._draw_wordmark(66, 29)
         if self.update_available:
             self._rounded_rect(button.right - 8, button.y - 2, 10, 10, 5, (0.95, 0.63, 0.21, 1.0))
-        filename_space = self.width - 2 * (brand_right + 16)
-        if self.file_path and filename_space >= 70:
-            filename = self._fit_text(os.path.basename(self.file_path), filename_space, self.font)
-            tw = self.font.size(filename)[0]
-            self._draw_text(filename, ((self.width - tw) // 2, 20), MUTED, self.font)
+        search = self._header_search_rect()
+        if search:
+            self._draw_search(search)
+            filename_space = self.width - search.right - 44
+            if self.file_path and filename_space >= 95:
+                filename = self._fit_text(os.path.basename(self.file_path), filename_space, self.font)
+                tw = self.font.size(filename)[0]
+                self._draw_text(filename, (self.width - 18 - tw, 20), MUTED, self.font)
 
     def _menu_layout(self):
         rows = max(1, min(len(MENU_COMMANDS), (self.height - 108) // MENU_ROW_HEIGHT))
@@ -676,9 +720,9 @@ class GPUPreviewApp:
 
     def _draw_menu(self) -> None:
         panel, offset, rows = self._menu_layout()
-        self._rounded_rect(*panel.move(2, 5), 13, (0.21, 0.31, 0.44, 0.18))
+        self._rounded_rect(*panel.move(2, 5), 13, (0.01, 0.01, 0.02, 0.48))
         self._rounded_rect(*panel, 12, LINE)
-        self._rounded_rect(*panel.inflate(-2, -2), 11, WHITE)
+        self._rounded_rect(*panel.inflate(-2, -2), 11, CARD)
         selected = {"dimensions": self.show_dimensions, "measure": self.measure_mode,
                     "surfaces": self.surface_colors}
         for index in range(offset, offset + rows):
@@ -686,12 +730,12 @@ class GPUPreviewApp:
             y = panel.y + 6 + (index - offset) * MENU_ROW_HEIGHT
             item = pygame.Rect(panel.x + 6, y, panel.width - 12, MENU_ROW_HEIGHT)
             if item.collidepoint(self.mouse_pos) or index == self.menu_focus:
-                self._rounded_rect(*item.inflate(0, -3), 7, (0.89, 0.94, 0.99, 1.0))
+                self._rounded_rect(*item.inflate(0, -3), 7, SELECTED)
             if command in ("fit", "inspect", "update") and index != offset:
                 self._rect_top(item.x + 8, y, item.width - 16, 1, LINE)
             if selected.get(command):
                 self._rounded_rect(item.x + 9, y + 13, 7, 7, 3,
-                                   (0.04, 0.36, 0.71, 1.0))
+                                   (0.26, 0.61, 0.98, 1.0))
             if command == "update" and self.update_available:
                 shortcut = f"v{self.update_available}"
             right_width = self.small_font.size(shortcut)[0]
@@ -733,7 +777,7 @@ class GPUPreviewApp:
         glDepthMask(GL_FALSE)
         span = self.bed_span
         z = self.bed_z
-        glColor3f(0.82, 0.88, 0.94)
+        glColor3f(0.075, 0.11, 0.16)
         glBegin(GL_QUADS)
         for x, y in ((-span, -span), (span, -span), (span, span), (-span, span)):
             glVertex3f(x, y, z)
@@ -741,12 +785,12 @@ class GPUPreviewApp:
         glBegin(GL_LINES)
         for index in range(-10, 11):
             point = index * span / 10
-            glColor3f(*(0.55, 0.66, 0.78) if index % 5 == 0 else (0.68, 0.76, 0.86))
+            glColor3f(*(0.22, 0.34, 0.48) if index % 5 == 0 else (0.13, 0.21, 0.31))
             glVertex3f(point, -span, z)
             glVertex3f(point, span, z)
             glVertex3f(-span, point, z)
             glVertex3f(span, point, z)
-        glColor3f(0.23, 0.47, 0.73)
+        glColor3f(0.35, 0.62, 0.89)
         glVertex3f(-span, -span, z)
         glVertex3f(span, -span, z)
         glEnd()
@@ -767,7 +811,7 @@ class GPUPreviewApp:
         glPushMatrix()
         glLoadIdentity()
         self._draw_titlebar()
-        self._rect_top(0, self.height - 42, self.width, 42, WHITE)
+        self._rect_top(0, self.height - 42, self.width, 42, CHROME)
         self._rect_top(0, self.height - 42, self.width, 1, LINE)
         if not self.sidebar_open:
             self._panel_button(self.width - 92, 63, 80, 31, "File  ›", primary=True)
@@ -786,7 +830,7 @@ class GPUPreviewApp:
                 self._draw_text(label, ((view_width - width) // 2, empty_y + offset), color, font)
         if self.surface_colors and self.triangle_count and view_width >= 455:
             lx = max(12, view_width - 205)
-            self._rounded_rect(lx, 70, 190, 148, 14, WHITE)
+            self._rounded_rect(lx, 70, 190, 148, 14, CARD)
             self._draw_text("SUPERFICI", (lx + 12, 80), INK, self.small_font)
             legend = (
                 ((67, 196, 159), "Pareti curve"),
@@ -801,7 +845,7 @@ class GPUPreviewApp:
                 self._rect_top(lx + 12, row_y + 2, 12, 12, (*[c / 255.0 for c in color], 1.0))
                 self._draw_text(label, (lx + 34, row_y), INK, self.small_font)
         if self.show_dimensions and self.triangle_count and view_width >= 260:
-            self._rounded_rect(16, 70, 235, 108, 14, WHITE)
+            self._rounded_rect(16, 70, 235, 108, 14, CARD)
             self._draw_text("DIMENSIONI MODELLO", (29, 82), ACCENT, self.small_font)
             labels = ("Larghezza", "Profondità", "Altezza")
             for i, label in enumerate(labels):
@@ -809,7 +853,7 @@ class GPUPreviewApp:
         if self.measure_mode and view_width >= 160:
             prompt = "Clicca due o più punti sul modello; premi Azzera per ricominciare" if self.measure_points else "Clicca un punto visibile del modello, poi il secondo punto"
             prompt_width = min(440, view_width - 32)
-            self._rounded_rect(16, 188, prompt_width, 32, 16, (0.83, 0.90, 0.99, 1.0))
+            self._rounded_rect(16, 188, prompt_width, 32, 16, SELECTED)
             self._draw_text(self._fit_text(prompt, prompt_width - 24, self.small_font),
                             (28, 197), ACCENT, self.small_font)
         if self.sidebar_open:
@@ -830,11 +874,31 @@ class GPUPreviewApp:
         glRotatef(self.pitch, 1, 0, 0)
         glRotatef(self.yaw, 0, 0, 1)
 
+    def _draw_viewport_glow(self) -> None:
+        # A soft, view-aligned backdrop that never writes model depth.
+        glDisable(GL_LIGHTING)
+        glDisable(GL_DEPTH_TEST)
+        glMatrixMode(GL_PROJECTION)
+        glLoadIdentity()
+        glMatrixMode(GL_MODELVIEW)
+        glLoadIdentity()
+        glBegin(GL_TRIANGLE_FAN)
+        glColor3f(0.096, 0.126, 0.187)
+        glVertex2f(0.0, -0.07)
+        glColor4f(*CANVAS)
+        for i in range(49):
+            angle = i * math.tau / 48
+            glVertex2f(0.93 * math.cos(angle), -0.07 + 0.84 * math.sin(angle))
+        glEnd()
+        glEnable(GL_DEPTH_TEST)
+        glEnable(GL_LIGHTING)
+
     def _render(self) -> None:
         view_width = self.width - (self.sidebar_width if self.sidebar_open else 0)
         glViewport(0, 0, self.width, self.height)
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         glViewport(0, 0, view_width, self.height)
+        self._draw_viewport_glow()
         self._set_projection()
         self._apply_view()
         self._draw_print_bed()
@@ -1191,7 +1255,7 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                         self._save_repaired_model()
                 elif event.type == pygame.MOUSEBUTTONDOWN:
                     if event.button == 1:
-                        if self._menu_click(event.pos) or self._sidebar_click(event.pos):
+                        if self._menu_click(event.pos) or self._search_click(event.pos) or self._sidebar_click(event.pos):
                             pass
                         elif event.pos[1] < 58 or event.pos[1] >= self.height - 42:
                             pass
