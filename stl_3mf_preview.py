@@ -24,6 +24,8 @@ DEFAULT_COLOR = "#8fb8d8"
 MODEL_EXTENSIONS = (".stl", ".3mf", ".obj", ".ply", ".fbx")
 MAX_DRAW_FACES = 2600
 DRAG_DRAW_FACES = 520
+UNIT_MM = {"micron": 0.001, "millimeter": 1.0, "centimeter": 10.0,
+           "inch": 25.4, "foot": 304.8, "meter": 1000.0}
 
 
 def model_file_types() -> list[tuple[str, str]]:
@@ -100,13 +102,13 @@ def hex_color(value: str | None) -> str:
     return DEFAULT_COLOR
 
 
-def parse_transform(text: str | None) -> tuple[float, ...]:
+def parse_transform(text: str | None, unit_mm: float = 1.0) -> tuple[float, ...]:
     if not text:
         return (1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
     values = tuple(float(value) for value in text.split())
     if len(values) != 12:
         return (1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
-    return values
+    return values[:9] + tuple(value * unit_mm for value in values[9:])
 
 
 def apply_transform(point: tuple[float, float, float], matrix: tuple[float, ...]) -> tuple[float, float, float]:
@@ -173,6 +175,7 @@ def parse_3mf(path: str) -> tuple[list[Triangle], int]:
             if cache_key in model_cache:
                 return model_cache[cache_key]
             root = ET.fromstring(archive.read(part_name))
+            unit_mm = UNIT_MM.get(root.get("unit", "millimeter"), 1.0)
             resources = child(root, "resources")
             materials: dict[str, list[str]] = {}
             objects: dict[str, dict] = {}
@@ -191,14 +194,16 @@ def parse_3mf(path: str) -> tuple[list[Triangle], int]:
                             vertex_list = child(mesh, "vertices")
                             triangle_list = child(mesh, "triangles")
                             if vertex_list is not None:
-                                vertices = [(float(v.get("x", "0")), float(v.get("y", "0")), float(v.get("z", "0"))) for v in vertex_list]
+                                vertices = [tuple(float(v.get(axis, "0")) * unit_mm for axis in "xyz")
+                                            for v in vertex_list]
                             if triangle_list is not None:
                                 for tri in triangle_list:
                                     faces.append((int(tri.get("v1", "0")), int(tri.get("v2", "0")), int(tri.get("v3", "0")), tri.get("pid", ""), int(tri.get("p1", "0"))))
                         components = []
                         if comps is not None:
                             components = [
-                                (comp.get("objectid", ""), parse_transform(comp.get("transform")), attribute(comp, "path"))
+                                (comp.get("objectid", ""), parse_transform(comp.get("transform"), unit_mm),
+                                 attribute(comp, "path"))
                                 for comp in comps
                             ]
                         objects[rid] = {"vertices": vertices, "faces": faces, "components": components}
@@ -207,6 +212,7 @@ def parse_3mf(path: str) -> tuple[list[Triangle], int]:
 
         root_objects, _ = load_model(model_name)
         root_xml = ET.fromstring(archive.read(model_name))
+        build_unit_mm = UNIT_MM.get(root_xml.get("unit", "millimeter"), 1.0)
         build = child(root_xml, "build")
         build_items = [item for item in build if local_name(item.tag) == "item"] if build is not None else []
 
@@ -224,6 +230,8 @@ def parse_3mf(path: str) -> tuple[list[Triangle], int]:
                 return []
             obj = objects[object_id]
             result: list[Triangle] = []
+            a, b, c, d, e, f, g, h, i = transform[:9]
+            mirrored = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g) < 0
             for i1, i2, i3, pid, material_index in obj["faces"]:
                 vertices = obj["vertices"]
                 if min(i1, i2, i3) < 0 or max(i1, i2, i3) >= len(vertices):
@@ -232,6 +240,8 @@ def parse_3mf(path: str) -> tuple[list[Triangle], int]:
                 colors = materials.get(pid, [])
                 if colors and 0 <= material_index < len(colors):
                     color = colors[material_index]
+                if mirrored:
+                    i2, i3 = i3, i2
                 result.append(Triangle(
                     apply_transform(vertices[i1], transform),
                     apply_transform(vertices[i2], transform),
@@ -248,7 +258,8 @@ def parse_3mf(path: str) -> tuple[list[Triangle], int]:
         for item in build_items:
             item_model = find_model_part(attribute(item, "path")) if attribute(item, "path") else model_name
             if item_model:
-                triangles.extend(expand(item.get("objectid", ""), parse_transform(item.get("transform")), item_model))
+                transform = parse_transform(item.get("transform"), build_unit_mm)
+                triangles.extend(expand(item.get("objectid", ""), transform, item_model))
         if not triangles:
             for object_id, obj in root_objects.items():
                 if obj["faces"]:

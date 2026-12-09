@@ -28,9 +28,10 @@ from app_language import tr
 from stl_3mf_preview import MODEL_EXTENSIONS, model_file_types, parse_model
 from mesh_repair import inspect_mesh, repair_mesh, write_ascii_stl
 from model_search import explorer_roots, search_models
+from print_estimate import FILAMENT_DIAMETER, INFILL, SHELL_THICKNESS, PrintEstimate, estimate_print
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.25"
+APP_VERSION = "1.0.26"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 INK = (239, 242, 248)
@@ -51,7 +52,7 @@ MENU_COMMANDS = (
     ("fit", "Adatta alla finestra", "Fit to window", "F"),
     ("iso", "Vista isometrica", "Isometric view", "1"),
     ("front", "Vista frontale", "Front view", "2"),
-    ("dimensions", "Dimensioni", "Dimensions", "D"),
+    ("dimensions", "Dati di stampa", "Print details", "D"),
     ("measure", "Misura", "Measure", "M"),
     ("reset", "Azzera misure", "Reset measurements", "A"),
     ("surfaces", "Colori superfici", "Surface colors", ""),
@@ -137,6 +138,7 @@ class GPUPreviewApp:
         self.triangle_count = 0
         self.parts = 0
         self.dimensions = (0.0, 0.0, 0.0)
+        self.print_estimate: PrintEstimate | None = None
         self.model_radius = 1.0
         self.bed_z = -0.46
         self.bed_span = 0.77
@@ -153,7 +155,7 @@ class GPUPreviewApp:
         self.menu_focus = 0
         self.menu_offset = 0
         self.measure_mode = False
-        self.show_dimensions = False
+        self.show_dimensions = True
         self.measure_points: list[np.ndarray] = []
         self.sidebar_open = True
         self.sidebar_width = 320
@@ -247,6 +249,7 @@ class GPUPreviewApp:
         # STL usually repeats each vertex per face. Weld equal positions temporarily
         # so the GPU receives smooth vertex normals instead of visible triangle edges.
         unique, inverse = np.unique(flat, axis=0, return_inverse=True)
+        self.print_estimate = estimate_print(faces, inverse, len(unique), radius)
         accum = np.zeros((len(unique), 3), dtype=np.float32)
         np.add.at(accum, inverse, np.repeat(face_normals, 3, axis=0))
         accum /= np.maximum(np.linalg.norm(accum, axis=1)[:, None], 1e-12)
@@ -295,7 +298,6 @@ class GPUPreviewApp:
         self.parts = parts
         self.file_path = path
         self.yaw, self.pitch, self.zoom = ISOMETRIC_VIEW
-        dims = high - low
         self.measure_points.clear()
         self.status = tr('{0}  |  {1:,} facce complete  |  {2} parti', '{0}  |  {1:,} faces  |  {2} parts').format(ext[1:].upper(), self.triangle_count, parts)
         pygame.display.set_caption(f"{APP_NAME} | {os.path.basename(path)}")
@@ -919,8 +921,10 @@ class GPUPreviewApp:
             ):
                 width = font.size(label)[0]
                 self._draw_text(label, ((view_width - width) // 2, empty_y + offset), color, font)
-        if self.surface_colors and self.triangle_count and view_width >= 455:
-            lx = max(12, view_width - 205)
+        details = self._print_details_rect(view_width)
+        legend_left = view_width - 205
+        if self.surface_colors and self.triangle_count and legend_left >= (details.right + 12 if details else 16):
+            lx = legend_left
             self._rounded_rect(lx, 70, 190, 148, 14, CARD)
             self._draw_text(tr('SUPERFICI', 'SURFACES'), (lx + 12, 80), INK, self.small_font)
             legend = (
@@ -935,18 +939,14 @@ class GPUPreviewApp:
                 row_y = 101 + i * 18
                 self._rect_top(lx + 12, row_y + 2, 12, 12, (*[c / 255.0 for c in color], 1.0))
                 self._draw_text(label, (lx + 34, row_y), INK, self.small_font)
-        if self.show_dimensions and self.triangle_count and view_width >= 260:
-            self._rounded_rect(16, 70, 235, 108, 14, CARD)
-            self._draw_text(tr('DIMENSIONI MODELLO', 'MODEL DIMENSIONS'), (29, 82), ACCENT, self.small_font)
-            labels = (tr('Larghezza', 'Width'), tr('Profondità', 'Depth'), tr('Altezza', 'Height'))
-            for i, label in enumerate(labels):
-                self._draw_text(f"{label}: {self.dimensions[i]:.2f} mm", (29, 108 + i * 19), INK, self.small_font)
-        if self.measure_mode and view_width >= 160:
+        if details:
+            self._draw_print_details(details)
+        prompt_rect = self._measure_prompt_rect(view_width)
+        if prompt_rect:
             prompt = tr('Clicca due o più punti sul modello; premi Azzera per ricominciare', 'Select two or more points on the model. Choose Reset measurements to start again.') if self.measure_points else tr('Clicca un punto visibile del modello, poi il secondo punto', 'Select a visible point on the model, then select a second point')
-            prompt_width = min(440, view_width - 32)
-            self._rounded_rect(16, 188, prompt_width, 32, 16, SELECTED)
-            self._draw_text(self._fit_text(prompt, prompt_width - 24, self.small_font),
-                            (28, 197), ACCENT, self.small_font)
+            self._rounded_rect(*prompt_rect, 16, SELECTED)
+            self._draw_text(self._fit_text(prompt, prompt_rect.width - 24, self.small_font),
+                            (prompt_rect.x + 12, prompt_rect.y + 9), ACCENT, self.small_font)
         if self.sidebar_open:
             self._draw_sidebar()
         if self.menu_open:
@@ -958,6 +958,55 @@ class GPUPreviewApp:
         glDisable(GL_BLEND)
         glEnable(GL_DEPTH_TEST)
         glEnable(GL_LIGHTING)
+
+    def _print_details_rect(self, view_width: int) -> pygame.Rect | None:
+        if self.show_dimensions and self.triangle_count and view_width >= 224:
+            return pygame.Rect(16, 70, min(270, view_width - 32), 224)
+        return None
+
+    def _measure_prompt_rect(self, view_width: int) -> pygame.Rect | None:
+        if not self.measure_mode or view_width < 160:
+            return None
+        details = self._print_details_rect(view_width)
+        return pygame.Rect(16, details.bottom + 10 if details else 70, min(440, view_width - 32), 32)
+
+    def _draw_print_details(self, rect: pygame.Rect) -> None:
+        x, y = rect.x + 14, rect.y
+        self._rounded_rect(*rect, 14, CARD)
+        self._draw_text(tr("DATI DI STAMPA", "PRINT DETAILS"), (x, y + 12), ACCENT, self.small_font)
+        labels = (tr("Larghezza", "Width"), tr("Profondità", "Depth"), tr("Altezza", "Height"))
+        cell_width = (rect.width - 28) // 3
+        for i, (label, dimension) in enumerate(zip(labels, self.dimensions)):
+            left = x + cell_width * i
+            self._draw_text(self._fit_text(label, cell_width - 3, self.small_font),
+                            (left, y + 37), MUTED, self.small_font)
+            self._draw_text(self._fit_text(f"{dimension:.2f}", cell_width - 3, self.font),
+                            (left, y + 56), INK, self.font)
+        unit = "mm" if self.file_path.lower().endswith(".3mf") else tr("mm presunti", "assumed mm")
+        self._draw_text(unit, (x, y + 76), MUTED, self.small_font)
+        self._rect_top(x, y + 98, rect.width - 28, 1, LINE)
+        estimate = self.print_estimate
+        if estimate is None:
+            self._draw_text(tr("Volume non disponibile", "Volume unavailable"), (x, y + 112), INK, self.font)
+            self._draw_text(tr("Serve una mesh chiusa", "A closed mesh is required"), (x, y + 139), MUTED, self.small_font)
+            self._draw_text(tr("con orientamento coerente.", "with consistent orientation."),
+                            (x, y + 158), MUTED, self.small_font)
+            return
+        rows = (
+            (tr("Volume", "Volume"), f"{estimate.volume_cm3:.3g} cm³"),
+            (tr("Filamento PLA", "PLA filament"), f"≈ {estimate.pla_grams:.3g} g · {estimate.filament_metres:.3g} m"),
+            (tr("Resina piena", "Solid resin"), f"≈ {estimate.volume_cm3:.3g} mL"),
+        )
+        for i, (label, value) in enumerate(rows):
+            row_y = y + 107 + 20 * i
+            value = self._fit_text(value, rect.width - 111, self.small_font)
+            self._draw_text(label, (x, row_y), INK, self.small_font)
+            self._draw_text(value, (rect.right - 14 - self.small_font.size(value)[0], row_y), INK, self.small_font)
+        assumptions = tr("Ø {0:g} · guscio {1:g} mm · riemp. {2:.0%}", "Ø {0:g} · {1:g} mm shell · {2:.0%} infill")
+        self._draw_text(self._fit_text(assumptions.format(FILAMENT_DIAMETER, SHELL_THICKNESS, INFILL),
+                                       rect.width - 28, self.small_font), (x, y + 178), MUTED, self.small_font)
+        self._draw_text(tr("Supporti e scarti esclusi", "Excludes supports and waste"),
+                        (x, y + 198), MUTED, self.small_font)
 
     def _apply_view(self) -> None:
         glLoadIdentity()
@@ -1031,10 +1080,10 @@ class GPUPreviewApp:
         px, py = pos
         if self.sidebar_open and px >= self.width - self.sidebar_width:
             return
-        if self.show_dimensions and 16 <= px <= 251 and 70 <= py <= 178:
-            return
-        if self.measure_mode and 16 <= px <= 456 and 188 <= py <= 220:
-            return
+        view_width = self.width - (self.sidebar_width if self.sidebar_open else 0)
+        for card in (self._print_details_rect(view_width), self._measure_prompt_rect(view_width)):
+            if card and card.collidepoint(pos):
+                return
         # Render to the back buffer immediately so the depth value corresponds
         # exactly to the current view before converting the clicked pixel to 3D.
         self._render_no_flip()

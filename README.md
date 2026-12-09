@@ -41,7 +41,8 @@ Le dipendenze di terze parti mantengono le rispettive licenze.
 - Icona PrintView3D e miniature in Esplora file con l'anteprima geometrica del modello STL/3MF.
 - Rotazione fluida della mesh completa tramite OpenGL.
 - Viste isometrica e frontale, adattamento e zoom con rotellina.
-- Pannello con larghezza, profondità e altezza in millimetri.
+- Scheda **Dati di stampa** con larghezza, profondità, altezza, volume della mesh e stime di consumo. Usa l'unità dichiarata dai 3MF; per STL, OBJ, PLY e FBX assume millimetri.
+- La stima FDM usa PLA da 1,75 mm (1,24 g/cm³), guscio da 0,8 mm e riempimento al 15%. La stima della resina è per il modello pieno. Entrambe escludono supporti e scarti. Volume e stime richiedono una mesh chiusa con orientamento coerente; parti sovrapposte possono alterare i valori.
 - Misura di distanze tra punti visibili: seleziona due punti per la distanza, altri punti per i segmenti successivi e il totale.
 - Modalità `Superfici` con pareti curve in un colore uniforme e piani orizzontali distinti per altezza; puoi tornare ai colori originali del modello.
 - Controllo automatico delle release GitHub all'avvio. Nell'app installata, `Aggiornamenti` scarica e verifica il setup, poi lo apre dopo la chiusura dell'app per completare l'installazione.
