@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app_language import tr
+
 import json
 import os
 import re
@@ -11,6 +13,7 @@ import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
+from tkinter import font as tkfont
 import winreg
 
 
@@ -38,8 +41,13 @@ def bundled_release_info() -> tuple[str, str]:
         version = str(info["version"]).strip()
         changelog = str(info["changelog"]).strip()
     except (OSError, ValueError, TypeError, KeyError):
-        return "Versione non disponibile", "Nessuna nota di rilascio inclusa."
-    return f"Versione {version}", changelog or "Nessuna nota di rilascio inclusa."
+        return tr('Versione non disponibile', 'Version unavailable'), tr('Nessuna nota di rilascio inclusa.', 'No release notes included.')
+    italian, separator, english = changelog.partition("\n## English")
+    if separator:
+        changelog = tr(italian.strip(), english.strip())
+    return tr("Versione ", "Version ") + version, changelog or tr(
+        "Nessuna nota di rilascio inclusa.", "No release notes included."
+    )
 
 
 def ps_quote(value: str) -> str:
@@ -102,7 +110,7 @@ def register_file_types(target: Path) -> None:
     capabilities = rf"Software\{APP_NAME}\Capabilities"
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, capabilities, 0, winreg.KEY_SET_VALUE) as key:
         winreg.SetValueEx(key, "ApplicationName", 0, winreg.REG_SZ, APP_NAME)
-        winreg.SetValueEx(key, "ApplicationDescription", 0, winreg.REG_SZ, "Anteprima rapida di file STL e 3MF")
+        winreg.SetValueEx(key, "ApplicationDescription", 0, winreg.REG_SZ, tr('Anteprima rapida di file STL e 3MF', 'Quick STL and 3MF preview'))
         winreg.SetValueEx(key, "ApplicationIcon", 0, winreg.REG_SZ, f'"{target_text}",0')
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, capabilities + r"\FileAssociations", 0, winreg.KEY_SET_VALUE) as key:
         for extension in (".stl", ".3mf"):
@@ -150,7 +158,7 @@ def close_running_app(root: tk.Tk, status: tk.Label) -> bool:
         return True
     if not messagebox.askyesno(
         APP_NAME,
-        "PrintView3D è ancora aperto. Salva eventuali modifiche e chiudilo per completare l'aggiornamento. Vuoi che provi a chiuderlo?",
+        tr("PrintView3D è ancora aperto. Salva eventuali modifiche e chiudilo per completare l'aggiornamento. Vuoi che provi a chiuderlo?", 'PrintView3D is still open. Save your changes before continuing. Should setup try to close it?'),
         parent=root,
     ):
         return False
@@ -169,13 +177,13 @@ def close_running_app(root: tk.Tk, status: tk.Label) -> bool:
     )
     deadline = time.monotonic() + 30
     while app_is_running() and time.monotonic() < deadline:
-        status.configure(text="Attendo la chiusura di PrintView3D...")
+        status.configure(text=tr('Attendo la chiusura di PrintView3D...', 'Waiting for PrintView3D to close…'))
         root.update()
         time.sleep(0.25)
     if app_is_running():
         messagebox.showerror(
-            "Chiudi PrintView3D",
-            "Non sono riuscito a chiudere PrintView3D. Chiudilo manualmente e avvia di nuovo l'installatore.",
+            tr('Chiudi PrintView3D', 'Close PrintView3D'),
+            tr("Non sono riuscito a chiudere PrintView3D. Chiudilo manualmente e avvia di nuovo l'installatore.", "Setup couldn't close PrintView3D. Close it manually and run the installer again."),
             parent=root,
         )
         return False
@@ -199,10 +207,13 @@ class SetupWindow:
     def __init__(self) -> None:
         version, changelog = bundled_release_info()
         self.root = tk.Tk()
-        self.root.title(f"{APP_NAME} | Installazione")
+        self.root.title(tr('{0} | Installazione', '{0} | Setup').format(APP_NAME))
         self.root.geometry("650x505")
         self.root.minsize(540, 420)
         self.root.configure(bg="#10141c")
+        installed_fonts = set(tkfont.families(self.root))
+        family = next((name for name in ("Segoe UI Variable Text", "Segoe UI Variable")
+                       if name in installed_fonts), "Segoe UI")
         icon = bundle_dir() / "assets" / "printview3d.ico"
         if icon.is_file():
             self.root.iconbitmap(str(icon))
@@ -210,7 +221,7 @@ class SetupWindow:
         style = ttk.Style(self.root)
         style.theme_use("clam")
         style.configure("Install.TButton", background="#2669b5", foreground="#ffffff",
-                        borderwidth=0, padding=(22, 11), font=("Segoe UI", 10, "bold"))
+                        borderwidth=0, padding=(22, 11), font=(family, 10, "bold"))
         style.map("Install.TButton", background=[("disabled", "#253243"), ("active", "#347acc")],
                   foreground=[("disabled", "#a9b5c5")])
         style.configure("Setup.Vertical.TScrollbar", background="#3b4b60", troughcolor="#1a2433",
@@ -222,23 +233,23 @@ class SetupWindow:
         header = tk.Frame(content, bg="#10141c")
         header.pack(fill="x", pady=(0, 20))
         tk.Label(header, text=APP_NAME, bg="#10141c", fg="#f0f5ff",
-                 font=("Segoe UI", 24, "bold")).pack(side="left")
+                 font=(family, 24, "bold")).pack(side="left")
         tk.Label(header, text=version, bg="#213b5d", fg="#cee4ff", padx=12, pady=5,
-                 font=("Segoe UI", 10, "bold")).pack(side="right")
+                 font=(family, 10, "bold")).pack(side="right")
 
         footer = tk.Frame(content, bg="#10141c")
         footer.pack(side="bottom", fill="x", pady=(16, 0))
         footer.columnconfigure(0, weight=1)
-        self.status = tk.Label(footer, text="Pronto per l'installazione", bg="#10141c",
-                               fg="#c3d3e6", font=("Segoe UI", 10), anchor="w", justify="left")
+        self.status = tk.Label(footer, text=tr("Pronto per l'installazione", 'Ready to install'), bg="#10141c",
+                               fg="#c3d3e6", font=(family, 10), anchor="w", justify="left")
         self.status.grid(row=0, column=0, sticky="ew", padx=(0, 14))
         self.status.bind("<Configure>", lambda event: self.status.configure(wraplength=event.width))
-        self.install_button = ttk.Button(footer, text="Installa", style="Install.TButton", command=self.install)
+        self.install_button = ttk.Button(footer, text=tr('Installa', 'Install'), style="Install.TButton", command=self.install)
         self.install_button.grid(row=0, column=1, sticky="e")
         self.install_button.focus_set()
 
-        path_label = tk.Label(content, text=f"Destinazione  {INSTALL_DIR}", bg="#10141c",
-                              fg="#a6b8cf", font=("Segoe UI", 9), anchor="w", justify="left")
+        path_label = tk.Label(content, text=tr('Destinazione  {0}', 'Destination  {0}').format(INSTALL_DIR), bg="#10141c",
+                              fg="#a6b8cf", font=(family, 9), anchor="w", justify="left")
         path_label.pack(side="bottom", fill="x", pady=(10, 0))
         path_label.bind("<Configure>", lambda event: path_label.configure(wraplength=event.width))
 
@@ -247,8 +258,8 @@ class SetupWindow:
         card.pack(fill="both", expand=True)
         card.columnconfigure(0, weight=1)
         card.rowconfigure(1, weight=1)
-        tk.Label(card, text="Novità di questa versione", bg="#1a2433", fg="#eff5ff",
-                 font=("Segoe UI", 13, "bold"), anchor="w").grid(row=0, column=0, columnspan=2,
+        tk.Label(card, text=tr('Novità di questa versione', "What's new in this version"), bg="#1a2433", fg="#eff5ff",
+                 font=(family, 13, "bold"), anchor="w").grid(row=0, column=0, columnspan=2,
                                                                 sticky="ew", pady=(0, 9))
         scrollbar = ttk.Scrollbar(card, orient="vertical", style="Setup.Vertical.TScrollbar")
         scrollbar.grid(row=1, column=1, sticky="ns")
@@ -263,11 +274,11 @@ class SetupWindow:
         notes = tk.Text(card, width=1, height=1, wrap="word", bg="#1a2433", fg="#d0ddee",
                         selectbackground="#28598e", selectforeground="#ffffff", relief="flat",
                         borderwidth=0, highlightthickness=0, padx=0, pady=0,
-                        font=("Segoe UI", 10), yscrollcommand=update_scrollbar)
+                        font=(family, 10), yscrollcommand=update_scrollbar)
         notes.grid(row=1, column=0, sticky="nsew", padx=(0, 8))
         scrollbar.configure(command=notes.yview)
         notes.tag_configure("body", spacing1=2, spacing3=4)
-        notes.tag_configure("heading", foreground="#eff5ff", font=("Segoe UI", 11, "bold"),
+        notes.tag_configure("heading", foreground="#eff5ff", font=(family, 11, "bold"),
                             spacing1=5, spacing3=3)
         notes.tag_configure("bullet", lmargin1=4, lmargin2=17, spacing1=2, spacing3=4)
         for line in changelog.splitlines():
@@ -282,17 +293,17 @@ class SetupWindow:
     def install(self) -> None:
         source_dir = bundled_app_dir()
         if not source_dir.is_dir():
-            messagebox.showerror("File mancante", f"Non trovo la cartella dell'app: {source_dir}", parent=self.root)
+            messagebox.showerror(tr('File mancante', 'Missing file'), tr("Non trovo la cartella dell'app: {0}", 'The application folder was not found: {0}').format(source_dir), parent=self.root)
             return
         self.install_button.configure(state="disabled")
-        self.status.configure(text="Installazione in corso...")
+        self.status.configure(text=tr('Installazione in corso...', 'Installing…'))
         self.root.update_idletasks()
         app_dir = INSTALL_DIR / "app"
         staging_dir = INSTALL_DIR / ".app-staging"
         backup_dir = INSTALL_DIR / ".app-backup"
         try:
             if not close_running_app(self.root, self.status):
-                self.status.configure(text="Installazione annullata: chiudi PrintView3D e riprova.")
+                self.status.configure(text=tr('Installazione annullata: chiudi PrintView3D e riprova.', 'Installation cancelled. Close PrintView3D and retry.'))
                 self.install_button.configure(state="normal")
                 return
             INSTALL_DIR.mkdir(parents=True, exist_ok=True)
@@ -317,7 +328,7 @@ class SetupWindow:
             thumbnail_source = bundled_thumbnail_provider()
             thumbnail_target = INSTALL_DIR / thumbnail_source.name
             if not thumbnail_source.is_file():
-                raise FileNotFoundError("Componente anteprime STL/3MF non incluso nell'installatore.")
+                raise FileNotFoundError(tr("Componente anteprime STL/3MF non incluso nell'installatore.", 'The installer is missing the STL/3MF thumbnail provider.'))
             shutil.copy2(thumbnail_source, thumbnail_target)
             register_file_types(target)
             register_thumbnail_provider(thumbnail_target)
@@ -328,18 +339,18 @@ class SetupWindow:
                     legacy_exe.unlink()
                 except OSError:
                     pass
-            self.status.configure(text="Installazione completata: app e anteprime STL/3MF aggiornate.")
-            self.install_button.configure(text="Avvia PrintView3D", state="normal", command=lambda: self.launch(target))
+            self.status.configure(text=tr('Installazione completata: app e anteprime STL/3MF aggiornate.', 'Installation complete. The viewer and STL/3MF thumbnails are ready.'))
+            self.install_button.configure(text=tr('Avvia PrintView3D', 'Launch PrintView3D'), state="normal", command=lambda: self.launch(target))
         except Exception as exc:
-            self.status.configure(text="Installazione non riuscita. Puoi riprovare.")
+            self.status.configure(text=tr('Installazione non riuscita. Puoi riprovare.', 'Installation failed. You can try again.'))
             self.install_button.configure(state="normal")
-            messagebox.showerror("Installazione non riuscita", str(exc), parent=self.root)
+            messagebox.showerror(tr('Installazione non riuscita', 'Installation failed'), str(exc), parent=self.root)
     def launch(self, target: Path) -> None:
         try:
             subprocess.Popen([str(target)], cwd=str(INSTALL_DIR))
             self.root.destroy()
         except Exception as exc:
-            messagebox.showerror("Avvio non riuscito", str(exc), parent=self.root)
+            messagebox.showerror(tr('Avvio non riuscito', 'Launch failed'), str(exc), parent=self.root)
 
     def run(self) -> None:
         self.root.mainloop()

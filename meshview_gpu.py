@@ -14,6 +14,7 @@ import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import threading
+import time
 import urllib.request
 import webbrowser
 
@@ -22,11 +23,14 @@ import pygame
 from OpenGL.GL import *
 from OpenGL.GLU import gluUnProject
 
-from stl_3mf_preview import MODEL_EXTENSIONS, MODEL_FILE_TYPES, parse_model
+import app_language
+from app_language import tr
+from stl_3mf_preview import MODEL_EXTENSIONS, model_file_types, parse_model
 from mesh_repair import inspect_mesh, repair_mesh, write_ascii_stl
+from model_search import explorer_roots, search_models
 
 APP_NAME = "PrintView3D"
-APP_VERSION = "1.0.24"
+APP_VERSION = "1.0.25"
 RELEASE_API = "https://api.github.com/repos/germypan/PrintView3D/releases/latest"
 RELEASE_PAGE = "https://github.com/germypan/PrintView3D/releases/latest"
 INK = (239, 242, 248)
@@ -43,20 +47,24 @@ ISOMETRIC_VIEW = (-36.0, -55.0, 1.0)
 FRONT_VIEW = (0.0, -90.0, 1.0)
 MENU_BUTTON = pygame.Rect(15, 11, 38, 36)
 MENU_COMMANDS = (
-    ("open", "Apri modello", "Ctrl+O"),
-    ("fit", "Adatta alla finestra", "F"),
-    ("iso", "Vista isometrica", "1"),
-    ("front", "Vista frontale", "2"),
-    ("dimensions", "Dimensioni", "D"),
-    ("measure", "Misura", "M"),
-    ("reset", "Azzera misure", "A"),
-    ("surfaces", "Colori superfici", ""),
-    ("inspect", "Controlla mesh", "C"),
-    ("repair", "Ripara mesh", "R"),
-    ("save", "Salva copia STL", "S"),
-    ("update", "Aggiornamenti", ""),
+    ("open", "Apri modello", "Open model", "Ctrl+O"),
+    ("fit", "Adatta alla finestra", "Fit to window", "F"),
+    ("iso", "Vista isometrica", "Isometric view", "1"),
+    ("front", "Vista frontale", "Front view", "2"),
+    ("dimensions", "Dimensioni", "Dimensions", "D"),
+    ("measure", "Misura", "Measure", "M"),
+    ("reset", "Azzera misure", "Reset measurements", "A"),
+    ("surfaces", "Colori superfici", "Surface colors", ""),
+    ("inspect", "Controlla mesh", "Check mesh", "C"),
+    ("repair", "Ripara mesh", "Repair mesh", "R"),
+    ("save", "Salva copia STL", "Save STL copy", "S"),
+    ("update", "Aggiornamenti", "Updates", ""),
+    ("it", "Italiano", "Italiano", ""),
+    ("en", "English", "English", ""),
+    ("about", "Informazioni su PrintView3D", "About PrintView3D", ""),
 )
 MENU_ROW_HEIGHT = 33
+PANEL_CLOSE = pygame.Rect(-44, 71, 30, 28)
 FILE_LIST_TOP = 176
 FILE_ROW_HEIGHT = 30
 
@@ -64,6 +72,15 @@ FILE_ROW_HEIGHT = 30
 def resource_path(relative_path: str) -> str:
     bundle_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(bundle_dir, relative_path)
+
+
+def windows_font(size: int, bold: bool = False) -> pygame.font.Font:
+    variable = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "SegUIVar.ttf")
+    if os.path.isfile(variable):
+        font = pygame.font.Font(variable, size)
+        font.set_bold(bold)
+        return font
+    return pygame.font.SysFont("Segoe UI", size, bold=bold)
 
 
 def _color_surface_patches(faces: np.ndarray, face_normals: np.ndarray) -> np.ndarray:
@@ -111,12 +128,12 @@ class GPUPreviewApp:
             pass
         pygame.display.set_caption(APP_NAME)
         self.clock = pygame.time.Clock()
-        self.font = pygame.font.SysFont("Segoe UI", 15)
-        self.small_font = pygame.font.SysFont("Segoe UI", 13)
-        self.brand_font = pygame.font.SysFont("Segoe UI", 18, bold=True)
-        self.wordmark_font = pygame.font.SysFont("Segoe UI", 24, bold=True)
-        self.wordmark_suffix_font = pygame.font.SysFont("Segoe UI", 16, bold=True)
-        self.hero_font = pygame.font.SysFont("Segoe UI", 26, bold=True)
+        self.font = windows_font(15)
+        self.small_font = windows_font(13)
+        self.brand_font = windows_font(18, bold=True)
+        self.wordmark_font = windows_font(24, bold=True)
+        self.wordmark_suffix_font = windows_font(16, bold=True)
+        self.hero_font = windows_font(26, bold=True)
         self.triangle_count = 0
         self.parts = 0
         self.dimensions = (0.0, 0.0, 0.0)
@@ -144,6 +161,9 @@ class GPUPreviewApp:
         self.explorer_entries: list[tuple[str, str, bool]] = []
         self.explorer_scroll = 0
         self.explorer_search = ""
+        self.explorer_search_due = None
+        self.explorer_search_cancel = threading.Event()
+        self.explorer_inaccessible = 0
         self.search_focused = False
         self.explorer_loading = False
         self.explorer_generation = 0
@@ -160,7 +180,7 @@ class GPUPreviewApp:
         self.update_download_running = False
         self.restart_for_update = False
         self.last_mouse = (0, 0)
-        self.status = "Premi O o Ctrl+O per aprire un modello 3D"
+        self.status = tr('Premi O o Ctrl+O per aprire un modello 3D', 'Press O or Ctrl+O to open a 3D model')
         self.tk_root = tk.Tk()
         self.tk_root.withdraw()
         self._init_gl()
@@ -198,14 +218,14 @@ class GPUPreviewApp:
     def _load_model(self, path: str) -> None:
         triangles, parts = parse_model(path)
         if not triangles:
-            raise ValueError("Il modello non contiene facce leggibili.")
+            raise ValueError(tr('Il modello non contiene facce leggibili.', 'The model contains no readable faces.'))
 
         self.repaired_triangles = None
         self._set_model_triangles(triangles, path, parts)
 
     def _set_model_triangles(self, triangles, path: str, parts: int = 1) -> None:
         if not triangles:
-            raise ValueError("Il modello non contiene facce leggibili.")
+            raise ValueError(tr('Il modello non contiene facce leggibili.', 'The model contains no readable faces.'))
         ext = os.path.splitext(path)[1].lower()
 
         # Keep every face; use the GPU depth buffer instead of dropping or sorting faces.
@@ -277,7 +297,7 @@ class GPUPreviewApp:
         self.yaw, self.pitch, self.zoom = ISOMETRIC_VIEW
         dims = high - low
         self.measure_points.clear()
-        self.status = f"{ext[1:].upper()}  |  {self.triangle_count:,} facce complete  |  {parts} parti"
+        self.status = tr('{0}  |  {1:,} facce complete  |  {2} parti', '{0}  |  {1:,} faces  |  {2} parts').format(ext[1:].upper(), self.triangle_count, parts)
         pygame.display.set_caption(f"{APP_NAME} | {os.path.basename(path)}")
         del geometry, active_colors, colors, normals, accum, unique, inverse, flat, faces
 
@@ -287,34 +307,34 @@ class GPUPreviewApp:
         self.surface_colors = not self.surface_colors
         if self.surface_colors:
             colors = np.repeat(self.surface_face_colors, 3, axis=0).astype(np.float32) / 255.0
-            self.status = "Pareti curve color menta; piani orizzontali distinti per altezza"
+            self.status = tr('Pareti curve color menta; piani orizzontali distinti per altezza', 'Mint curved walls, horizontal surfaces colored by height')
         else:
             colors = self.base_color_bytes.astype(np.float32) / 255.0
-            self.status = "Colori originali del modello"
+            self.status = tr('Colori originali del modello', 'Original model colors')
         glBindBuffer(GL_ARRAY_BUFFER, self.color_vbo)
         glBufferData(GL_ARRAY_BUFFER, colors.nbytes, colors, GL_DYNAMIC_DRAW)
         glBindBuffer(GL_ARRAY_BUFFER, 0)
 
     def _open_file(self) -> None:
         path = filedialog.askopenfilename(
-            title="Apri un modello 3D",
-            filetypes=MODEL_FILE_TYPES,
+            title=tr('Apri un modello 3D', 'Open a 3D model'),
+            filetypes=model_file_types(),
         )
         if not path:
             return
         try:
             self._load_model(path)
         except Exception as exc:
-            messagebox.showerror("Impossibile aprire il file", str(exc), parent=self.tk_root)
+            messagebox.showerror(tr('Impossibile aprire il file', 'Unable to open the file'), str(exc), parent=self.tk_root)
 
     def _start_mesh_action(self, action: str) -> None:
         if not self.file_path:
-            self.status = "Apri prima un modello 3D"
+            self.status = tr('Apri prima un modello 3D', 'Open a 3D model first')
             return
         if self.mesh_action_running:
             return
         self.mesh_action_running = True
-        self.status = "Controllo della mesh in corso..." if action == "inspect" else "Riparazione base in corso..."
+        self.status = tr('Controllo della mesh in corso...', 'Checking mesh…') if action == "inspect" else tr('Riparazione base in corso...', 'Repairing mesh…')
         path = self.file_path
         current = self.repaired_triangles
 
@@ -326,7 +346,7 @@ class GPUPreviewApp:
                 else:
                     triangles, parts = parse_model(path)
                 if len(triangles) > 200_000:
-                    raise ValueError("Il controllo automatico è limitato a 200.000 triangoli per contenere l'uso di memoria. Il file originale resta invariato.")
+                    raise ValueError(tr("Il controllo automatico è limitato a 200.000 triangoli per contenere l'uso di memoria. Il file originale resta invariato.", 'Mesh checks are limited to 200,000 triangles to reduce memory use. The original file is unchanged.'))
                 if action == "inspect":
                     self.mesh_action_queue.put({"action": action, "path": path, "report": inspect_mesh(triangles)})
                 else:
@@ -347,55 +367,44 @@ class GPUPreviewApp:
             if result.get("path") and result["path"] != self.file_path:
                 continue
             if result.get("error"):
-                self.status = "Controllo mesh non riuscito"
-                messagebox.showerror("Controllo mesh", result["error"], parent=self.tk_root)
+                self.status = tr('Controllo mesh non riuscito', 'Mesh check failed')
+                messagebox.showerror(tr('Controllo mesh', 'Check mesh'), result["error"], parent=self.tk_root)
                 continue
             report = result["report"]
             if result["action"] == "inspect":
-                self.status = "Controllo mesh completato"
+                self.status = tr('Controllo mesh completato', 'Mesh check complete')
                 details = (
-                    f"Triangoli: {report['triangles']:,}\n"
-                    f"Triangoli degeneri: {report['degenerate']:,}\n"
-                    f"Facce duplicate: {report['duplicate']:,}\n"
-                    f"Bordi aperti: {report['boundary_edges']:,}\n"
-                    f"Bordi non-manifold: {report['non_manifold_edges']:,}\n"
-                    f"Conflitti di orientamento: {report['winding_conflicts']:,}\n\n"
+                    tr('Triangoli: {0:,}\nTriangoli degeneri: {1:,}\nFacce duplicate: {2:,}\nBordi aperti: {3:,}\nBordi non-manifold: {4:,}\nConflitti di orientamento: {5:,}\n\n', 'Triangles: {0:,}\nDegenerate triangles: {1:,}\nDuplicate faces: {2:,}\nOpen edges: {3:,}\nNon-manifold edges: {4:,}\nWinding conflicts: {5:,}\n\n').format(report['triangles'], report['degenerate'], report['duplicate'], report['boundary_edges'], report['non_manifold_edges'], report['winding_conflicts'])
                 )
                 if report["needs_repair"]:
-                    details += "La mesh presenta problemi rilevabili. Usa Ripara per rimuovere degeneri e duplicati, uniformare l'orientamento e chiudere piccoli fori planari convessi. Le aperture più complesse restano segnalate per evitare modifiche geometriche incerte."
+                    details += tr("La mesh presenta problemi rilevabili. Usa Ripara per rimuovere degeneri e duplicati, uniformare l'orientamento e chiudere piccoli fori planari convessi. Le aperture più complesse restano segnalate per evitare modifiche geometriche incerte.", 'Use Repair to remove degenerate and duplicate faces, align orientations, and close small convex planar holes. More complex openings are reported for manual review.')
                 else:
-                    details += "Non ho trovato difetti topologici comuni."
-                messagebox.showinfo("Controllo mesh", details, parent=self.tk_root)
+                    details += tr('Non ho trovato difetti topologici comuni.', 'No common topology defects found.')
+                messagebox.showinfo(tr('Controllo mesh', 'Check mesh'), details, parent=self.tk_root)
             else:
                 repaired = result["triangles"]
                 self.repaired_triangles = repaired
                 self._set_model_triangles(repaired, self.file_path, result["parts"])
                 self.status = (
-                    f"Riparata: rimossi {report['removed_degenerate']} degeneri, "
-                    f"{report['removed_duplicate']} duplicati; chiusi {report['filled_holes']} fori"
+                    tr('Riparata: rimossi {0} degeneri, {1} duplicati; chiusi {2} fori', 'Repaired: removed {0} degenerate faces, {1} duplicates; closed {2} holes').format(report['removed_degenerate'], report['removed_duplicate'], report['filled_holes'])
                 )
                 remaining = report["boundary_edges"]
                 message = (
-                    "Riparazione base completata.\n\n"
-                    f"Facce rimosse: {report['removed_degenerate'] + report['removed_duplicate']:,}\n"
-                    f"Facce riorientate: {report['reoriented_faces']:,}\n"
-                    f"Piccoli fori piani chiusi: {report['filled_holes']:,}\n"
-                    f"Bordi aperti rimasti: {remaining:,}\n\n"
-                    "Sono stati chiusi solo piccoli fori planari convessi; quelli ambigui restano segnalati. La riparazione non modifica ancora il file su disco. Premi Salva come STL per esportare la mesh riparata."
+                    tr('Riparazione base completata.\n\nFacce rimosse: {0:,}\nFacce riorientate: {1:,}\nPiccoli fori piani chiusi: {2:,}\nBordi aperti rimasti: {3:,}\n\nSono stati chiusi solo piccoli fori planari convessi; quelli ambigui restano segnalati. La riparazione non modifica ancora il file su disco. Premi Salva come STL per esportare la mesh riparata.', 'Basic repair complete.\n\nFaces removed: {0:,}\nFaces reoriented: {1:,}\nSmall planar holes closed: {2:,}\nRemaining open edges: {3:,}\n\nOnly small convex planar holes were closed. Ambiguous openings are still reported. Choose Save STL copy to export the repaired mesh.').format(report['removed_degenerate'] + report['removed_duplicate'], report['reoriented_faces'], report['filled_holes'], remaining)
                 )
                 if self.file_path.lower().endswith(".3mf"):
-                    message += "\n\nL'esportazione STL appiattisce il progetto e non mantiene parti o colori 3MF."
-                messagebox.showinfo("Riparazione mesh", message, parent=self.tk_root)
+                    message += tr("\n\nL'esportazione STL appiattisce il progetto e non mantiene parti o colori 3MF.", '\n\nSTL export flattens the project and omits 3MF parts and colors.')
+                messagebox.showinfo(tr('Riparazione mesh', 'Mesh repair'), message, parent=self.tk_root)
 
     def _save_repaired_model(self) -> None:
         if self.repaired_triangles is None:
-            self.status = "Ripara prima la mesh per poter salvare una copia riparata"
-            messagebox.showinfo("Salva modello", self.status, parent=self.tk_root)
+            self.status = tr('Ripara prima la mesh per poter salvare una copia riparata', 'Repair the mesh before saving a repaired copy')
+            messagebox.showinfo(tr('Salva modello', 'Save model'), self.status, parent=self.tk_root)
             return
         base = os.path.splitext(os.path.basename(self.file_path))[0] or "modello"
         path = filedialog.asksaveasfilename(
             parent=self.tk_root,
-            title="Salva mesh riparata",
+            title=tr('Salva mesh riparata', 'Save repaired mesh'),
             initialfile=f"{base}_riparato.stl",
             defaultextension=".stl",
             filetypes=[("STL", "*.stl")],
@@ -404,35 +413,69 @@ class GPUPreviewApp:
             return
         try:
             write_ascii_stl(path, self.repaired_triangles, os.path.splitext(os.path.basename(path))[0])
-            self.status = f"Mesh riparata salvata: {os.path.basename(path)}"
+            self.status = tr('Mesh riparata salvata: {0}', 'Repaired mesh saved: {0}').format(os.path.basename(path))
             self.file_path = path
             self._refresh_explorer(os.path.dirname(path))
         except Exception as exc:
-            messagebox.showerror("Salvataggio non riuscito", str(exc), parent=self.tk_root)
+            messagebox.showerror(tr('Salvataggio non riuscito', 'Save failed'), str(exc), parent=self.tk_root)
+
+    def _reset_explorer_scan(self) -> None:
+        self.explorer_search_cancel.set()
+        self.explorer_generation += 1
+        self.explorer_search_due = None
+        self.explorer_entries = []
+        self.explorer_inaccessible = 0
+        self.explorer_loading = True
+        self.explorer_scroll = 0
+
+    def _set_explorer_search(self, text: str) -> None:
+        self.explorer_search = text[:120]
+        self._reset_explorer_scan()
+        if self.explorer_search.strip():
+            self.explorer_search_due = time.monotonic() + 0.30
+        else:
+            self._refresh_explorer()
 
     def _refresh_explorer(self, path: str | None = None) -> None:
         if path is not None:
             self.explorer_current_dir = path
-        self.explorer_generation += 1
+        self._reset_explorer_scan()
+        cancelled = self.explorer_search_cancel = threading.Event()
         generation = self.explorer_generation
         target = self.explorer_current_dir
-        self.explorer_loading = True
-        self.explorer_scroll = 0
+        query = self.explorer_search.strip().casefold()
 
         def scan() -> None:
             entries: list[tuple[str, str, bool]] = []
             error = ""
+            skipped = 0
+
+            def report(done: bool) -> None:
+                if not cancelled.is_set():
+                    self.explorer_queue.put((generation, entries.copy(), done, error, skipped))
+                entries.clear()
+
+            def inaccessible() -> None:
+                nonlocal skipped
+                skipped += 1
+
             try:
-                if not target:
-                    if os.name == "nt":
-                        mask = ctypes.windll.kernel32.GetLogicalDrives()
-                        entries = [(f"Disco {chr(65 + i)}:", f"{chr(65 + i)}:\\", True)
-                                   for i in range(26) if mask & (1 << i)]
-                    else:
-                        entries = [("Computer", os.path.abspath(os.sep), True)]
+                if query:
+                    roots = [target] if target else [path for _, path, _ in explorer_roots()]
+                    next_report = 0.0
+                    for entry in search_models(roots, query, MODEL_EXTENSIONS, cancelled, inaccessible):
+                        entries.append(entry)
+                        now = time.monotonic()
+                        if len(entries) >= 64 or now >= next_report:
+                            report(False)
+                            next_report = now + 0.2
+                elif not target:
+                    entries = explorer_roots()
                 else:
                     with os.scandir(target) as iterator:
                         for item in iterator:
+                            if cancelled.is_set():
+                                return
                             if item.name.startswith(".") or item.name in ("$RECYCLE.BIN", "System Volume Information"):
                                 continue
                             try:
@@ -442,24 +485,30 @@ class GPUPreviewApp:
                             if is_dir or item.name.lower().endswith(MODEL_EXTENSIONS):
                                 entries.append((item.name, item.path, is_dir))
                     entries.sort(key=lambda row: (not row[2], row[0].casefold()))
-            except (OSError, PermissionError) as exc:
+            except OSError as exc:
                 error = str(exc)
-            self.explorer_queue.put({"generation": generation, "entries": entries, "error": error})
+            report(True)
 
         threading.Thread(target=scan, daemon=True).start()
 
     def _handle_explorer_results(self) -> None:
+        if self.explorer_search_due is not None and time.monotonic() >= self.explorer_search_due:
+            self._refresh_explorer()
         while True:
             try:
-                result = self.explorer_queue.get_nowait()
+                generation, entries, done, error, skipped = self.explorer_queue.get_nowait()
             except queue.Empty:
                 return
-            if result["generation"] != self.explorer_generation:
+            if generation != self.explorer_generation:
                 continue
-            self.explorer_loading = False
-            self.explorer_entries = result["entries"]
-            if result["error"]:
-                self.status = "Cartella non accessibile: " + result["error"][:100]
+            self.explorer_loading = not done
+            self.explorer_entries.extend(entries)
+            self.explorer_inaccessible = skipped
+            if error:
+                self.status = tr('Cartella non accessibile: ', 'Folder unavailable: ') + error[:100]
+
+    def _file_row_height(self) -> int:
+        return 42 if self.explorer_search.strip() else FILE_ROW_HEIGHT
 
     def _panel_button(self, x: int, y: int, width: int, height: int, label: str,
                       active: bool = False, primary: bool = False) -> None:
@@ -477,33 +526,46 @@ class GPUPreviewApp:
         panel_x = self.width - self.sidebar_width
         self._rect_top(panel_x, 58, self.sidebar_width, self.height - 100, PAPER)
         self._rect_top(panel_x, 58, 1, self.height - 100, LINE)
-        self._draw_text("Esplora file", (panel_x + 17, 74), INK, self.brand_font)
-        self._panel_button(panel_x + self.sidebar_width - 44, 71, 30, 28, "×")
+        self._draw_text(tr('Esplora file', 'File browser'), (panel_x + 17, 74), INK, self.brand_font)
+        close = PANEL_CLOSE.move(self.width, 0)
+        if close.collidepoint(self.mouse_pos):
+            self._rounded_rect(*close, 6, CARD)
+        cx, cy = close.center
+        glColor3f(0.74, 0.79, 0.86)
+        glLineWidth(1.4)
+        glBegin(GL_LINES)
+        for dx, dy in ((-4, -4), (4, 4), (4, -4), (-4, 4)):
+            glVertex2f(cx + dx, self.height - cy - dy)
+        glEnd()
+        glLineWidth(1)
         header_search = self._header_search_rect()
         navigation_y = 106 if header_search else 148
         if not header_search:
             self._draw_search(pygame.Rect(panel_x + 12, 106, self.sidebar_width - 24, 34))
-        self._panel_button(panel_x + 12, navigation_y, 92, 26, "Questo PC", active=not self.explorer_current_dir)
+        self._panel_button(panel_x + 12, navigation_y, 92, 26, tr('Questo PC', 'This PC'), active=not self.explorer_current_dir)
         if self.explorer_current_dir:
             self._panel_button(panel_x + 111, navigation_y, 32, 26, "↑")
             path_label = self.explorer_current_dir
         else:
-            path_label = "Unità disponibili"
+            path_label = tr('Tutti i dischi', 'All drives') if self.explorer_search.strip() else tr('Unità disponibili', 'Available drives')
         available = max(6, (self.sidebar_width - 168) // 7)
         if len(path_label) > available:
             path_label = "." + path_label[-(available - 1):]
         self._draw_text(path_label, (panel_x + 151, navigation_y + 6), MUTED, self.small_font)
-        visible = [entry for entry in self.explorer_entries if not self.explorer_search or self.explorer_search.casefold() in entry[0].casefold()]
-        list_top, row_height = self._file_list_top(), FILE_ROW_HEIGHT
+        visible = self.explorer_entries
+        list_top, row_height = self._file_list_top(), self._file_row_height()
         list_bottom = self.height - 52
-        max_rows = max(0, (list_bottom - list_top) // row_height)
-        if self.explorer_loading:
-            self._draw_text("Lettura cartella...", (panel_x + 16, list_top + 9), MUTED, self.small_font)
-        elif not visible:
-            self._draw_text("Nessun file o cartella", (panel_x + 16, list_top + 9), MUTED, self.small_font)
+        max_rows = self._file_row_count()
+        searching = bool(self.explorer_search.strip())
+        if not visible:
+            if self.explorer_loading:
+                message = tr('Ricerca in corso…', 'Searching…') if searching else tr('Lettura cartella…', 'Reading folder…')
+            else:
+                message = tr('Nessun risultato', 'No results') if searching else tr('Nessun file o cartella', 'No files or folders')
+            self._draw_text(message, (panel_x + 16, list_top + 9), MUTED, self.small_font)
         else:
             rows = visible[self.explorer_scroll:self.explorer_scroll + max_rows]
-            for index, (name, _, is_dir) in enumerate(rows):
+            for index, (name, path, is_dir) in enumerate(rows):
                 y = list_top + index * row_height
                 hovered = panel_x + 8 <= self.mouse_pos[0] < self.width - 8 and y <= self.mouse_pos[1] < y + row_height
                 if hovered:
@@ -514,9 +576,20 @@ class GPUPreviewApp:
                                    SELECTED, ACCENT)
                 label = self._fit_text(name, self.sidebar_width - 76, self.font)
                 self._draw_text(label, (panel_x + 62, y + 3), INK, self.font)
-            if len(visible) > max_rows and max_rows > 0:
-                self._draw_text(f"{self.explorer_scroll + 1}-{min(self.explorer_scroll + max_rows, len(visible))} di {len(visible)}",
-                                (panel_x + 16, list_bottom - 15), MUTED, self.small_font)
+                if searching:
+                    folder = self._fit_text(os.path.dirname(path), self.sidebar_width - 76, self.small_font)
+                    self._draw_text(folder, (panel_x + 62, y + 22), MUTED, self.small_font)
+        if searching and max_rows > 0:
+            label = tr('{0:,} risultati', '{0:,} results').format(len(visible))
+            if self.explorer_loading:
+                label += tr(' · ricerca in corso…', ' · searching…')
+            elif self.explorer_inaccessible:
+                label += tr(' · {0} percorsi saltati', ' · {0} paths skipped').format(self.explorer_inaccessible)
+            label = self._fit_text(label, self.sidebar_width - 32, self.small_font)
+            self._draw_text(label, (panel_x + 16, list_bottom - 15), MUTED, self.small_font)
+        elif len(visible) > max_rows and max_rows > 0:
+            self._draw_text(tr('{0}-{1} di {2}', '{0}-{1} of {2}').format(self.explorer_scroll + 1, min(self.explorer_scroll + max_rows, len(visible)), len(visible)),
+                            (panel_x + 16, list_bottom - 15), MUTED, self.small_font)
 
     def _sidebar_click(self, position: tuple[int, int]) -> bool:
         if not self.sidebar_open:
@@ -540,16 +613,12 @@ class GPUPreviewApp:
             return False
         header_search = self._header_search_rect()
         navigation_y = 106 if header_search else 148
-        if 71 <= y < 99 and self.width - 44 <= x < self.width - 14:
+        if PANEL_CLOSE.move(self.width, 0).collidepoint(position):
             self.sidebar_open = False
             self.search_focused = False
             pygame.key.stop_text_input()
-        elif not header_search and 106 <= y < 140 and panel_x + 12 <= x < self.width - 12:
-            self.search_focused = True
-            pygame.key.start_text_input()
         elif navigation_y <= y < navigation_y + 26:
             if panel_x + 12 <= x < panel_x + 104:
-                self.explorer_search = ""
                 self.search_focused = False
                 pygame.key.stop_text_input()
                 self._refresh_explorer("")
@@ -559,9 +628,10 @@ class GPUPreviewApp:
                     parent = ""
                 self._refresh_explorer(parent)
         elif self._file_list_top() <= y < self.height - 52:
-            visible = [entry for entry in self.explorer_entries if not self.explorer_search or self.explorer_search.casefold() in entry[0].casefold()]
-            index = self.explorer_scroll + (y - self._file_list_top()) // FILE_ROW_HEIGHT
-            if 0 <= index < len(visible):
+            visible = self.explorer_entries
+            row = (y - self._file_list_top()) // self._file_row_height()
+            index = self.explorer_scroll + row
+            if row < self._file_row_count() and 0 <= index < len(visible):
                 _, path, is_dir = visible[index]
                 if is_dir:
                     self.explorer_search = ""
@@ -572,13 +642,27 @@ class GPUPreviewApp:
                     try:
                         self._load_model(path)
                     except Exception as exc:
-                        messagebox.showerror("Impossibile aprire il file", str(exc), parent=self.tk_root)
+                        messagebox.showerror(tr('Impossibile aprire il file', 'Unable to open the file'), str(exc), parent=self.tk_root)
         return True
 
+    def _file_row_count(self) -> int:
+        return max(0, (self.height - 72 - self._file_list_top()) // self._file_row_height())
+
     def _sidebar_scroll(self, amount: int) -> None:
-        visible = [entry for entry in self.explorer_entries if not self.explorer_search or self.explorer_search.casefold() in entry[0].casefold()]
-        row_count = max(1, (self.height - 52 - self._file_list_top()) // FILE_ROW_HEIGHT)
-        self.explorer_scroll = max(0, min(max(0, len(visible) - row_count), self.explorer_scroll - amount))
+        last_offset = max(0, len(self.explorer_entries) - max(1, self._file_row_count()))
+        self.explorer_scroll = max(0, min(last_offset, self.explorer_scroll - amount))
+
+    def _handle_mousewheel(self, position: tuple[int, int], amount: int) -> None:
+        x, y = position
+        if self.menu_open:
+            _, offset, rows = self._menu_layout()
+            self.menu_offset = max(0, min(len(MENU_COMMANDS) - rows, offset - amount))
+            self.menu_focus = min(max(self.menu_focus, self.menu_offset), self.menu_offset + rows - 1)
+        elif self.sidebar_open and x >= self.width - self.sidebar_width:
+            if 58 <= y < self.height - 42:
+                self._sidebar_scroll(amount)
+        elif 58 <= y < self.height - 42:
+            self.zoom = min(20.0, max(0.08, self.zoom * (1.12 ** amount)))
 
     def _draw_text(self, text: str, pos: tuple[int, int], color: tuple[int, int, int], font: pygame.font.Font) -> None:
         if not text:
@@ -671,17 +755,23 @@ class GPUPreviewApp:
         glVertex2f(x + 4, self.height - y - 4)
         glVertex2f(x + 8, self.height - y - 8)
         glEnd()
-        query = self.explorer_search or "Cerca modelli nella cartella"
-        text = self._fit_text(query, rect.width - 45, self.small_font)
+        placeholder = tr('Cerca in questa cartella e sottocartelle', 'Search this folder and subfolders') if self.explorer_current_dir else tr('Cerca in tutti i dischi', 'Search all drives')
+        query = self.explorer_search or placeholder
+        text = self._fit_text(query, rect.width - (69 if self.explorer_search else 45), self.small_font)
         self._draw_text(text, (rect.x + 34, rect.centery - 9),
                         INK if self.explorer_search else MUTED, self.small_font)
+        if self.explorer_search:
+            self._draw_text("×", (rect.right - 23, rect.centery - 10), MUTED, self.font)
 
     def _search_click(self, position: tuple[int, int]) -> bool:
         rect = self._header_search_rect()
+        if rect is None and self.sidebar_open:
+            rect = pygame.Rect(self.width - self.sidebar_width + 12, 106, self.sidebar_width - 24, 34)
         if rect and rect.collidepoint(position):
             if not self.sidebar_open:
                 self.sidebar_open = True
-                self._refresh_explorer()
+            if self.explorer_search and position[0] >= rect.right - 32:
+                self._set_explorer_search("")
             self.search_focused = True
             pygame.key.start_text_input()
             return True
@@ -724,14 +814,15 @@ class GPUPreviewApp:
         self._rounded_rect(*panel, 12, LINE)
         self._rounded_rect(*panel.inflate(-2, -2), 11, CARD)
         selected = {"dimensions": self.show_dimensions, "measure": self.measure_mode,
-                    "surfaces": self.surface_colors}
+                    "surfaces": self.surface_colors, app_language.language: True}
         for index in range(offset, offset + rows):
-            command, label, shortcut = MENU_COMMANDS[index]
+            command, italian, english, shortcut = MENU_COMMANDS[index]
+            label = tr(italian, english)
             y = panel.y + 6 + (index - offset) * MENU_ROW_HEIGHT
             item = pygame.Rect(panel.x + 6, y, panel.width - 12, MENU_ROW_HEIGHT)
             if item.collidepoint(self.mouse_pos) or index == self.menu_focus:
                 self._rounded_rect(*item.inflate(0, -3), 7, SELECTED)
-            if command in ("fit", "inspect", "update") and index != offset:
+            if command in ("fit", "inspect", "it", "about") and index != offset:
                 self._rect_top(item.x + 8, y, item.width - 16, 1, LINE)
             if selected.get(command):
                 self._rounded_rect(item.x + 9, y + 13, 7, 7, 3,
@@ -822,8 +913,8 @@ class GPUPreviewApp:
         if not self.triangle_count and view_width >= 300 and self.height >= 330:
             empty_y = max(76, self.height // 3 - 44)
             for label, font, color, offset in (
-                ("Apri un modello 3D", self.hero_font, INK, 0),
-                ("Trascina un file qui o premi Ctrl+O", self.font, MUTED, 36),
+                (tr('Apri un modello 3D', 'Open a 3D model'), self.hero_font, INK, 0),
+                (tr('Trascina un file qui o premi Ctrl+O', 'Drop a file here or press Ctrl+O'), self.font, MUTED, 36),
                 ("STL · 3MF · OBJ · PLY · FBX", self.small_font, MUTED, 63),
             ):
                 width = font.size(label)[0]
@@ -831,14 +922,14 @@ class GPUPreviewApp:
         if self.surface_colors and self.triangle_count and view_width >= 455:
             lx = max(12, view_width - 205)
             self._rounded_rect(lx, 70, 190, 148, 14, CARD)
-            self._draw_text("SUPERFICI", (lx + 12, 80), INK, self.small_font)
+            self._draw_text(tr('SUPERFICI', 'SURFACES'), (lx + 12, 80), INK, self.small_font)
             legend = (
-                ((67, 196, 159), "Pareti curve"),
-                ((169, 133, 230), "Piano orizzontale 1"),
-                ((244, 209, 113), "Piano orizzontale 2"),
-                ((245, 112, 121), "Piano orizzontale 3"),
-                ((88, 173, 235), "Piano orizzontale 4"),
-                ((244, 159, 78), "Piano orizzontale 5"),
+                ((67, 196, 159), tr('Pareti curve', 'Curved walls')),
+                ((169, 133, 230), tr('Piano orizzontale 1', 'Horizontal level 1')),
+                ((244, 209, 113), tr('Piano orizzontale 2', 'Horizontal level 2')),
+                ((245, 112, 121), tr('Piano orizzontale 3', 'Horizontal level 3')),
+                ((88, 173, 235), tr('Piano orizzontale 4', 'Horizontal level 4')),
+                ((244, 159, 78), tr('Piano orizzontale 5', 'Horizontal level 5')),
             )
             for i, (color, label) in enumerate(legend):
                 row_y = 101 + i * 18
@@ -846,12 +937,12 @@ class GPUPreviewApp:
                 self._draw_text(label, (lx + 34, row_y), INK, self.small_font)
         if self.show_dimensions and self.triangle_count and view_width >= 260:
             self._rounded_rect(16, 70, 235, 108, 14, CARD)
-            self._draw_text("DIMENSIONI MODELLO", (29, 82), ACCENT, self.small_font)
-            labels = ("Larghezza", "Profondità", "Altezza")
+            self._draw_text(tr('DIMENSIONI MODELLO', 'MODEL DIMENSIONS'), (29, 82), ACCENT, self.small_font)
+            labels = (tr('Larghezza', 'Width'), tr('Profondità', 'Depth'), tr('Altezza', 'Height'))
             for i, label in enumerate(labels):
                 self._draw_text(f"{label}: {self.dimensions[i]:.2f} mm", (29, 108 + i * 19), INK, self.small_font)
         if self.measure_mode and view_width >= 160:
-            prompt = "Clicca due o più punti sul modello; premi Azzera per ricominciare" if self.measure_points else "Clicca un punto visibile del modello, poi il secondo punto"
+            prompt = tr('Clicca due o più punti sul modello; premi Azzera per ricominciare', 'Select two or more points on the model. Choose Reset measurements to start again.') if self.measure_points else tr('Clicca un punto visibile del modello, poi il secondo punto', 'Select a visible point on the model, then select a second point')
             prompt_width = min(440, view_width - 32)
             self._rounded_rect(16, 188, prompt_width, 32, 16, SELECTED)
             self._draw_text(self._fit_text(prompt, prompt_width - 24, self.small_font),
@@ -981,12 +1072,12 @@ class GPUPreviewApp:
 
     def _update_measure_status(self) -> None:
         if not self.measure_points:
-            self.status = "Nessuna misura: clicca due o più punti sul modello"
+            self.status = tr('Nessuna misura: clicca due o più punti sul modello', 'No measurements yet. Select two or more points on the model.')
             return
         segments = [float(np.linalg.norm(self.measure_points[i] - self.measure_points[i - 1])) * self.model_radius for i in range(1, len(self.measure_points))]
         total = sum(segments)
         segment_text = " / ".join(f"{i + 1}-{i + 2}: {d:.2f}" for i, d in enumerate(segments))
-        self.status = f"Misura {len(self.measure_points)} punti | Totale: {total:.2f} mm | Tratti: {segment_text} mm"
+        self.status = tr('Misura {0} punti | Totale: {1:.2f} mm | Tratti: {2} mm', 'Measurement: {0} points | Total: {1:.2f} mm | Segments: {2} mm').format(len(self.measure_points), total, segment_text)
 
     def _run_menu_command(self, command: str) -> None:
         if command == "open":
@@ -1003,7 +1094,7 @@ class GPUPreviewApp:
             self.measure_mode = not self.measure_mode
         elif command == "reset":
             self.measure_points.clear()
-            self.status = f"{os.path.splitext(self.file_path)[1][1:].upper()}  |  {self.triangle_count:,} facce complete  |  {self.parts} parti" if self.file_path else "Nessuna misura"
+            self.status = tr('{0}  |  {1:,} facce complete  |  {2} parti', '{0}  |  {1:,} faces  |  {2} parts').format(os.path.splitext(self.file_path)[1][1:].upper(), self.triangle_count, self.parts) if self.file_path else tr('Nessuna misura', 'No measurements')
         elif command == "surfaces":
             self._toggle_surface_colors()
         elif command == "inspect":
@@ -1020,6 +1111,21 @@ class GPUPreviewApp:
                     webbrowser.open(self.update_url)
             else:
                 self._start_update_check()
+        elif command in ("it", "en"):
+            try:
+                app_language.set_language(command)
+            except OSError as exc:
+                messagebox.showerror(tr("Lingua", "Language"), str(exc), parent=self.tk_root)
+                return
+            self.status = tr("Lingua: Italiano", "Language: English")
+            if not self.explorer_current_dir and not self.explorer_search.strip():
+                self._refresh_explorer()
+        elif command == "about":
+            messagebox.showinfo(
+                tr('Informazioni su {0}', 'About {0}').format(APP_NAME),
+                tr('{0} · Versione {1}\n\nVisualizzatore e strumento di riparazione per modelli da stampa 3D.\nSTL, 3MF, OBJ, PLY e FBX.\n\nSviluppato da Germano Panico · Licenza MIT', '{0} · Version {1}\n\nA viewer and repair tool for 3D printing models.\nSTL, 3MF, OBJ, PLY, and FBX.\n\nDeveloped by Germano Panico · MIT License').format(APP_NAME, APP_VERSION),
+                parent=self.tk_root,
+            )
 
     @staticmethod
     def _version_tuple(value: str) -> tuple[int, ...]:
@@ -1063,7 +1169,7 @@ class GPUPreviewApp:
         if self.update_download_running:
             return
         self.update_download_running = True
-        self.status = f"Scarico PrintView3D v{self.update_available}..."
+        self.status = tr('Scarico PrintView3D v{0}...', 'Downloading PrintView3D v{0}...').format(self.update_available)
 
         def download() -> None:
             path = os.path.join(tempfile.gettempdir(), f"PrintView3D-Setup-{self.update_available}.exe")
@@ -1082,7 +1188,7 @@ class GPUPreviewApp:
                         digest.update(chunk)
                 expected = self.update_digest.removeprefix("sha256:").lower()
                 if not expected or digest.hexdigest().lower() != expected:
-                    raise ValueError("Il controllo di integrità del file non è riuscito.")
+                    raise ValueError(tr('Il controllo di integrità del file non è riuscito.', 'The file integrity check failed.'))
                 self.update_queue.put({"state": "downloaded", "path": path})
             except Exception as exc:
                 try:
@@ -1144,7 +1250,7 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
             )
             return True
         except Exception as exc:
-            messagebox.showerror(APP_NAME, f"Non riesco ad avviare l'installatore.\\n\\n{exc}", parent=self.tk_root)
+            messagebox.showerror(APP_NAME, tr("Non riesco ad avviare l'installatore.\\n\\n{0}", 'Unable to launch the installer.\n\n{0}').format(exc), parent=self.tk_root)
             return False
     def _handle_update_results(self) -> None:
         while True:
@@ -1158,15 +1264,15 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                 self.update_url = result["url"] or RELEASE_PAGE
                 self.update_asset_url = result.get("asset_url", "")
                 self.update_digest = result.get("digest", "")
-                if self.file_path:
-                    self.status = f"v{self.update_available} disponibile: clicca Aggiornamenti per installare"
-                else:
-                    self.status = f"v{self.update_available} disponibile: clicca Aggiornamenti per installare"
+                self.status = tr(
+                    "v{0} disponibile. Apri Aggiornamenti per installare",
+                    "v{0} available. Choose Updates to install",
+                ).format(self.update_available)
             elif result["state"] == "downloaded":
                 self.update_download_running = False
                 if messagebox.askyesno(
                     APP_NAME,
-                    f"Il setup di PrintView3D v{self.update_available} è pronto. L'app si chiuderà e verrà aperto l'installatore per completare l'aggiornamento. Procedo?",
+                    tr("Il setup di PrintView3D v{0} è pronto. L'app si chiuderà e verrà aperto l'installatore per completare l'aggiornamento. Procedo?", 'The PrintView3D v{0} installer is ready. The app will close and the installer will open. Continue?').format(self.update_available),
                     parent=self.tk_root,
                 ):
                     if self._launch_installed_update(result["path"]):
@@ -1178,12 +1284,12 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                         pass
             elif result["state"] == "download_error":
                 self.update_download_running = False
-                self.status = "Download aggiornamento non riuscito"
-                messagebox.showerror(APP_NAME, f"Non sono riuscito a scaricare l'aggiornamento.\n\n{result.get('error', '')}", parent=self.tk_root)
+                self.status = tr('Download aggiornamento non riuscito', 'Update download failed')
+                messagebox.showerror(APP_NAME, tr("Non sono riuscito a scaricare l'aggiornamento.\n\n{0}", 'Unable to download the update.\n\n{0}').format(result.get('error', '')), parent=self.tk_root)
             elif result["state"] == "current":
-                self.status = f"PrintView3D e aggiornato (v{APP_VERSION})"
+                self.status = tr('PrintView3D e aggiornato (v{0})', 'PrintView3D is up to date (v{0})').format(APP_VERSION)
             else:
-                self.status = "Controllo aggiornamenti non riuscito; verifica la connessione"
+                self.status = tr('Controllo aggiornamenti non riuscito; verifica la connessione', "Couldn't check for updates. Check your connection.")
 
     def run(self) -> None:
         running = True
@@ -1200,18 +1306,22 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                 if event.type == pygame.QUIT:
                     running = False
                 elif event.type == pygame.TEXTINPUT and self.search_focused:
-                    self.explorer_search = (self.explorer_search + event.text)[:120]
-                    self.explorer_scroll = 0
+                    self._set_explorer_search(self.explorer_search + event.text)
                 elif event.type == pygame.DROPFILE:
                     try:
                         self._load_model(event.file)
                     except Exception as exc:
-                        messagebox.showerror("Impossibile aprire il file", str(exc), parent=self.tk_root)
+                        messagebox.showerror(tr('Impossibile aprire il file', 'Unable to open the file'), str(exc), parent=self.tk_root)
                 elif event.type == pygame.VIDEORESIZE:
                     self.width, self.height = event.size
                 elif event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_F10:
                         self._menu_click(MENU_BUTTON.center)
+                    elif event.key == pygame.K_f and event.mod & pygame.KMOD_CTRL:
+                        self.menu_open = False
+                        self.sidebar_open = True
+                        self.search_focused = True
+                        pygame.key.start_text_input()
                     elif self.menu_open and event.key in (pygame.K_ESCAPE, pygame.K_UP, pygame.K_DOWN,
                                                         pygame.K_RETURN, pygame.K_KP_ENTER):
                         if event.key in (pygame.K_UP, pygame.K_DOWN):
@@ -1224,9 +1334,10 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                         self.search_focused = False
                         pygame.key.stop_text_input()
                     elif self.search_focused and event.key == pygame.K_BACKSPACE:
-                        self.explorer_search = self.explorer_search[:-1]
-                        self.explorer_scroll = 0
+                        self._set_explorer_search(self.explorer_search[:-1])
                     elif self.search_focused and event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                        if self.explorer_search_due is not None:
+                            self._refresh_explorer()
                         self.search_focused = False
                         pygame.key.stop_text_input()
                     elif self.search_focused:
@@ -1264,10 +1375,6 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                         else:
                             self.dragging = True
                             self.last_mouse = event.pos
-                    elif event.button == 4:
-                        self.zoom = min(self.zoom * 1.12, 20.0)
-                    elif event.button == 5:
-                        self.zoom = max(self.zoom / 1.12, 0.08)
                 elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                     self.dragging = False
                 elif event.type == pygame.MOUSEMOTION and self.dragging:
@@ -1278,17 +1385,11 @@ finally { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAct
                 elif event.type == pygame.MOUSEMOTION:
                     self.mouse_pos = event.pos
                 elif event.type == pygame.MOUSEWHEEL:
-                    mouse_x, mouse_y = getattr(event, "pos", pygame.mouse.get_pos())
-                    if self.menu_open:
-                        _, offset, rows = self._menu_layout()
-                        self.menu_offset = max(0, min(len(MENU_COMMANDS) - rows, offset - event.y))
-                        self.menu_focus = min(max(self.menu_focus, self.menu_offset), self.menu_offset + rows - 1)
-                    elif self.sidebar_open and mouse_x >= self.width - self.sidebar_width:
-                        self._sidebar_scroll(event.y)
-                    else:
-                        self.zoom = min(20.0, max(0.08, self.zoom * (1.12 ** event.y)))
+                    position = getattr(event, "pos", pygame.mouse.get_pos())
+                    self._handle_mousewheel(position, event.y)
             self._render()
             self.clock.tick(90)
+        self.explorer_search_cancel.set()
         if self.vbo:
             glDeleteBuffers(1, [self.vbo])
         if self.color_vbo:

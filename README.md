@@ -47,6 +47,7 @@ Le dipendenze di terze parti mantengono le rispettive licenze.
 ## Comandi
 
 - Apri il menu dei comandi con il pulsante blu accanto a PrintView3D o con `F10`. Le frecce e `Invio` selezionano una voce.
+- Nel menu seleziona `Italiano` o `English`. La scelta viene ricordata e vale anche per il setup.
 
 - Trascina con il tasto sinistro sul modello per ruotare.
 - Usa la rotellina per lo zoom.
@@ -76,7 +77,8 @@ L'app controlla le release pubbliche del repository `germypan/PrintView3D`. Il p
 
 ## Esplora file e riparazione mesh
 
-- La colonna `File` a destra mostra i modelli STL, 3MF, OBJ, PLY e FBX. La barra di ricerca filtra i nomi nella cartella corrente.
+- Il pannello `Esplora file` mostra i modelli STL, 3MF, OBJ, PLY e FBX. La ricerca (`Ctrl+F`) include le sottocartelle. Seleziona `Questo PC` per cercare in tutti i dischi accessibili.
+- La rotellina scorre l'elenco dentro Esplora file e controlla lo zoom sopra il modello. Nel menu blu, `Informazioni su PrintView3D` mostra versione, autore e licenza.
 - `Controlla` segnala triangoli degeneri o duplicati, bordi aperti o non-manifold e problemi di orientamento.
 - `Ripara` rimuove facce degeneri e duplicate, uniforma l'orientamento e chiude solo piccoli fori planari convessi. Le aperture complesse restano intatte e vengono segnalate.
 - `Salva` esporta una nuova copia STL senza sovrascrivere l'originale. Riparando un 3MF, il progetto viene appiattito e non conserva colori, materiali o gerarchia di parti.

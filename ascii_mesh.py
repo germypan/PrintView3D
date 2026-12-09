@@ -1,5 +1,7 @@
 """Read polygonal geometry from text OBJ, PLY and FBX files."""
 
+from app_language import tr
+
 import math
 import re
 from pathlib import Path
@@ -8,7 +10,7 @@ from pathlib import Path
 def _vertex(values):
     point = tuple(map(float, values))
     if len(point) != 3 or not all(map(math.isfinite, point)):
-        raise ValueError("Coordinate del vertice non valide.")
+        raise ValueError(tr('Coordinate del vertice non valide.', 'Invalid vertex coordinates.'))
     return point
 
 
@@ -28,16 +30,16 @@ def _obj(source):
             indices = [int(field.split("/")[0]) for field in fields[1:]]
             face = [index - 1 if index > 0 else len(vertices) + index for index in indices]
             if 0 in indices or any(index < 0 for index in face):
-                raise ValueError("Indice OBJ non valido.")
+                raise ValueError(tr('Indice OBJ non valido.', 'Invalid OBJ index.'))
             faces.append(face)
     if pending:
-        raise ValueError("Riga OBJ incompleta.")
+        raise ValueError(tr('Riga OBJ incompleta.', 'Incomplete OBJ line.'))
     return [(vertices, faces)]
 
 
 def _ply(source):
     if source.readline().strip() != "ply":
-        raise ValueError("Intestazione PLY mancante.")
+        raise ValueError(tr('Intestazione PLY mancante.', 'Missing PLY header.'))
     elements = []
     ascii_format = False
     for line in source:
@@ -46,7 +48,7 @@ def _ply(source):
             continue
         if fields[0] == "format":
             if fields != ["format", "ascii", "1.0"]:
-                raise ValueError("È supportato solo PLY ASCII 1.0.")
+                raise ValueError(tr('È supportato solo PLY ASCII 1.0.', 'Only PLY ASCII 1.0 is supported.'))
             ascii_format = True
         elif fields[0] == "element":
             _, name, count = fields
@@ -56,39 +58,39 @@ def _ply(source):
         elif fields[0] == "end_header":
             break
     else:
-        raise ValueError("Intestazione PLY incompleta.")
+        raise ValueError(tr('Intestazione PLY incompleta.', 'Incomplete PLY header.'))
     if not ascii_format:
-        raise ValueError("Formato PLY ASCII non dichiarato.")
+        raise ValueError(tr('Formato PLY ASCII non dichiarato.', 'PLY ASCII format was not declared.'))
 
     vertices, faces = [], []
     for name, count, properties in elements:
         if count < 0:
-            raise ValueError("Conteggio PLY non valido.")
+            raise ValueError(tr('Conteggio PLY non valido.', 'Invalid PLY element count.'))
         for _ in range(count):
             fields = source.readline().split()
             values = {}
             offset = 0
             for key, is_list in properties:
                 if offset >= len(fields):
-                    raise ValueError("Riga PLY incompleta.")
+                    raise ValueError(tr('Riga PLY incompleta.', 'Incomplete PLY row.'))
                 if is_list:
                     size = int(fields[offset])
                     offset += 1
                     if size < 0 or offset + size > len(fields):
-                        raise ValueError("Lista PLY non valida.")
+                        raise ValueError(tr('Lista PLY non valida.', 'Invalid PLY list.'))
                     values[key] = fields[offset:offset + size]
                     offset += size
                 else:
                     values[key] = fields[offset]
                     offset += 1
             if not fields or offset != len(fields):
-                raise ValueError("Riga PLY non valida.")
+                raise ValueError(tr('Riga PLY non valida.', 'Invalid PLY row.'))
             if name == "vertex":
                 vertices.append(_vertex(values[key] for key in ("x", "y", "z")))
             elif name == "face":
                 indices = values.get("vertex_indices", values.get("vertex_index"))
                 if not isinstance(indices, list):
-                    raise ValueError("Indici delle facce PLY mancanti.")
+                    raise ValueError(tr('Indici delle facce PLY mancanti.', 'Missing PLY face indices.'))
                 faces.append(list(map(int, indices)))
     return [(vertices, faces)]
 
@@ -102,20 +104,20 @@ _FBX_ARRAY = re.compile(
 def _fbx(source):
     text = re.sub(r'("(?:[^"\\]|\\.)*")|;[^\r\n]*', r"\1", source.read())
     if text.startswith("Kaydara FBX Binary"):
-        raise ValueError("Il file FBX è binario. Esportalo come FBX ASCII.")
+        raise ValueError(tr('Il file FBX è binario. Esportalo come FBX ASCII.', 'This FBX is binary. Export it as ASCII FBX.'))
     meshes = []
     vertices = None
     for name, count, array, legacy in _FBX_ARRAY.findall(text):
         fields = (array or legacy).replace(",", " ").split()
         if count and len(fields) != int(count):
-            raise ValueError("Array FBX incompleto.")
+            raise ValueError(tr('Array FBX incompleto.', 'Incomplete FBX array.'))
         if name == "Vertices":
             if len(fields) % 3:
-                raise ValueError("Coordinate FBX incomplete.")
+                raise ValueError(tr('Coordinate FBX incomplete.', 'Incomplete FBX coordinates.'))
             vertices = [_vertex(fields[i:i + 3]) for i in range(0, len(fields), 3)]
             continue
         if vertices is None:
-            raise ValueError("Vertici della mesh FBX mancanti.")
+            raise ValueError(tr('Vertici della mesh FBX mancanti.', 'Missing FBX mesh vertices.'))
         faces, face = [], []
         for index in map(int, fields):
             face.append(index if index >= 0 else -index - 1)
@@ -123,7 +125,7 @@ def _fbx(source):
                 faces.append(face)
                 face = []
         if face:
-            raise ValueError("Poligono FBX incompleto.")
+            raise ValueError(tr('Poligono FBX incompleto.', 'Incomplete FBX polygon.'))
         meshes.append((vertices, faces))
         vertices = None
     return meshes
@@ -163,7 +165,7 @@ def _triangulate(points):
             del remaining[i]
             break
         else:
-            raise ValueError("Impossibile triangolare una faccia del modello.")
+            raise ValueError(tr('Impossibile triangolare una faccia del modello.', 'Unable to triangulate a model face.'))
     yield tuple(points[i] for i in remaining)
 
 
@@ -182,12 +184,12 @@ def read_ascii_mesh(path):
                 if len(face) > 3 and face[0] == face[-1]:
                     face = face[:-1]
                 if len(face) < 3 or any(index < 0 or index >= len(vertices) for index in face):
-                    raise ValueError("Indice o faccia non valida.")
+                    raise ValueError(tr('Indice o faccia non valida.', 'Invalid index or face.'))
                 triangles.extend(_triangulate([vertices[index] for index in face]))
     except UnicodeDecodeError as exc:
-        raise ValueError(f"Il file {extension.upper()[1:]} deve essere in formato ASCII.") from exc
+        raise ValueError(tr('Il file {0} deve essere in formato ASCII.', 'The {0} file must use ASCII format.').format(extension.upper()[1:])) from exc
     except KeyError as exc:
-        raise ValueError("Proprietà della mesh mancante.") from exc
+        raise ValueError(tr('Proprietà della mesh mancante.', 'Missing mesh property.')) from exc
     if not triangles:
-        raise ValueError("Il modello non contiene facce leggibili.")
+        raise ValueError(tr('Il modello non contiene facce leggibili.', 'The model contains no readable faces.'))
     return triangles, parts

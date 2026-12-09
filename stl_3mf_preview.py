@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from app_language import tr
+
 import math
 import os
 import posixpath
@@ -20,13 +22,16 @@ from ascii_mesh import read_ascii_mesh
 
 DEFAULT_COLOR = "#8fb8d8"
 MODEL_EXTENSIONS = (".stl", ".3mf", ".obj", ".ply", ".fbx")
-MODEL_FILE_TYPES = [
-    ("Modelli 3D", " ".join(f"*{extension}" for extension in MODEL_EXTENSIONS)),
-    *((extension[1:].upper(), f"*{extension}") for extension in MODEL_EXTENSIONS),
-    ("Tutti i file", "*.*"),
-]
 MAX_DRAW_FACES = 2600
 DRAG_DRAW_FACES = 520
+
+
+def model_file_types() -> list[tuple[str, str]]:
+    return [
+        (tr("Modelli 3D", "3D models"), " ".join(f"*{extension}" for extension in MODEL_EXTENSIONS)),
+        *((extension[1:].upper(), f"*{extension}") for extension in MODEL_EXTENSIONS),
+        (tr("Tutti i file", "All files"), "*.*"),
+    ]
 
 
 @dataclass
@@ -46,7 +51,7 @@ def parse_model(path: str) -> tuple[list[Triangle], int]:
     if extension in MODEL_EXTENSIONS:
         faces, parts = read_ascii_mesh(path)
         return [Triangle(*face) for face in faces], parts
-    raise ValueError("Formato non supportato. Scegli STL, 3MF, OBJ, PLY o FBX.")
+    raise ValueError(tr('Formato non supportato. Scegli STL, 3MF, OBJ, PLY o FBX.', 'Unsupported format. Choose STL, 3MF, OBJ, PLY, or FBX.'))
 
 
 def local_name(tag: str) -> str:
@@ -82,7 +87,7 @@ def parse_stl(path: str) -> list[Triangle]:
         r"\bvertex\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)", data, re.IGNORECASE
     )]
     if len(vertices) < 3:
-        raise ValueError("Il file STL non contiene triangoli leggibili.")
+        raise ValueError(tr('Il file STL non contiene triangoli leggibili.', 'The STL file contains no readable triangles.'))
     return [Triangle(vertices[i], vertices[i + 1], vertices[i + 2]) for i in range(0, len(vertices) - 2, 3)]
 
 
@@ -152,7 +157,7 @@ def parse_3mf(path: str) -> tuple[list[Triangle], int]:
         if model_name is None:
             model_name = next((name for name in names if name.lower().endswith(".model") and name.lower().startswith("3d/")), None)
         if model_name is None:
-            raise ValueError("Nel file 3MF non trovo il modello 3D.")
+            raise ValueError(tr('Nel file 3MF non trovo il modello 3D.', 'No 3D model was found in the 3MF file.'))
         def find_model_part(part_path: str | None) -> str:
             if not part_path:
                 return model_name
@@ -249,14 +254,14 @@ def parse_3mf(path: str) -> tuple[list[Triangle], int]:
                 if obj["faces"]:
                     triangles.extend(expand(object_id, parse_transform(None), model_name))
     if not triangles:
-        raise ValueError("Il file 3MF non contiene triangoli leggibili. Verifica che il pacchetto includa modelli collegati validi.")
+        raise ValueError(tr('Il file 3MF non contiene triangoli leggibili. Verifica che il pacchetto includa modelli collegati validi.', 'The 3MF file contains no readable triangles. Check that the package includes valid linked models.'))
     return triangles, len(build_items) if build_items else len(root_objects)
 
 
 class PreviewApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("PrintView3D | Anteprima STL e 3MF")
+        self.root.title(tr('PrintView3D | Anteprima STL e 3MF', 'PrintView3D | STL and 3MF Preview'))
         self.root.geometry("1120x760")
         self.root.minsize(720, 480)
         self.root.configure(bg="#10151c")
@@ -296,11 +301,11 @@ class PreviewApp:
         brand_text.pack(side="left")
         tk.Label(brand_text, text="PRINTVIEW3D", bg="#1a222c", fg="#f2f6fa", font=("Segoe UI", 10, "bold")).pack(anchor="w")
         tk.Label(brand_text, text="STL  �  3MF", bg="#1a222c", fg="#8fa0b1", font=("Segoe UI", 8)).pack(anchor="w")
-        ttk.Button(toolbar, text="+  Apri modello", style="Accent.TButton", command=self.open_file).pack(side="left", padx=(0, 10), pady=11)
+        ttk.Button(toolbar, text=tr('+  Apri modello', '+  Open model'), style="Accent.TButton", command=self.open_file).pack(side="left", padx=(0, 10), pady=11)
         ttk.Button(toolbar, text="Adatta", command=self.fit_view).pack(side="left", padx=4, pady=11)
         ttk.Button(toolbar, text="Isometrica", command=self.isometric_view).pack(side="left", padx=4, pady=11)
         ttk.Button(toolbar, text="Frontale", command=self.front_view).pack(side="left", padx=4, pady=11)
-        self.file_label = tk.Label(toolbar, text="Pronto per aprire un modello", bg="#1a222c", fg="#b8c5d2", anchor="e", font=("Segoe UI", 9))
+        self.file_label = tk.Label(toolbar, text=tr('Pronto per aprire un modello', 'Ready to open a model'), bg="#1a222c", fg="#b8c5d2", anchor="e", font=("Segoe UI", 9))
         self.file_label.pack(side="right", padx=16, fill="x", expand=True)
 
         stage = tk.Frame(self.root, bg="#10151c", padx=12, pady=12)
@@ -329,9 +334,9 @@ class PreviewApp:
         file_menu.add_command(label="Esci", command=self.root.destroy)
         menu.add_cascade(label="File", menu=file_menu)
         view_menu = tk.Menu(menu, tearoff=False)
-        view_menu.add_command(label="Adatta al modello", command=self.fit_view)
-        view_menu.add_command(label="Vista isometrica", command=self.isometric_view)
-        view_menu.add_command(label="Vista frontale", command=self.front_view)
+        view_menu.add_command(label=tr('Adatta al modello', 'Fit to model'), command=self.fit_view)
+        view_menu.add_command(label=tr('Vista isometrica', 'Isometric view'), command=self.isometric_view)
+        view_menu.add_command(label=tr('Vista frontale', 'Front view'), command=self.front_view)
         menu.add_cascade(label="Vista", menu=view_menu)
         self.root.config(menu=menu)
         self._draw_empty()
@@ -347,13 +352,13 @@ class PreviewApp:
         self.canvas.create_rectangle(cx - 205, cy - 94, cx + 205, cy + 96, fill="#151f29", outline="#293846", width=1)
         self.canvas.create_oval(cx - 30, cy - 62, cx + 30, cy - 2, fill="#203c42", outline="#315b5e", width=1)
         self.canvas.create_text(cx, cy - 32, text="?", fill="#52d1bd", font=("Segoe UI Symbol", 22, "bold"))
-        self.canvas.create_text(cx, cy + 20, text="Anteprima 3D", fill="#f2f6fa", font=("Segoe UI", 15, "bold"))
-        self.canvas.create_text(cx, cy + 52, text="Apri un modello STL o 3MF per iniziare", fill="#91a3b6", font=("Segoe UI", 9))
+        self.canvas.create_text(cx, cy + 20, text=tr('Anteprima 3D', '3D preview'), fill="#f2f6fa", font=("Segoe UI", 15, "bold"))
+        self.canvas.create_text(cx, cy + 52, text=tr('Apri un modello STL o 3MF per iniziare', 'Open an STL or 3MF model to get started'), fill="#91a3b6", font=("Segoe UI", 9))
 
     def open_file(self) -> None:
         path = filedialog.askopenfilename(
-            title="Apri un modello 3D",
-            filetypes=MODEL_FILE_TYPES,
+            title=tr('Apri un modello 3D', 'Open a 3D model'),
+            filetypes=model_file_types(),
         )
         if not path:
             return
@@ -374,7 +379,7 @@ class PreviewApp:
             self.status.config(text=f"{ext[1:].upper()} | {len(triangles):,} triangoli | {parts} parti | dimensioni {dimensions[0]:.1f} x {dimensions[1]:.1f} x {dimensions[2]:.1f}{suffix}")
             self.schedule_render()
         except Exception as exc:
-            messagebox.showerror("Impossibile aprire il file", str(exc), parent=self.root)
+            messagebox.showerror(tr('Impossibile aprire il file', 'Unable to open the file'), str(exc), parent=self.root)
 
     @staticmethod
     def _reduce_for_display(triangles: list[Triangle]) -> list[Triangle]:
@@ -509,7 +514,7 @@ def main() -> None:
         try:
             app._load_model(os.path.abspath(initial_file))
         except Exception as exc:
-            messagebox.showerror("Impossibile aprire il file", str(exc), parent=app.tk_root)
+            messagebox.showerror(tr('Impossibile aprire il file', 'Unable to open the file'), str(exc), parent=app.tk_root)
     app.run()
 
 

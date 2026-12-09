@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from app_language import tr
+
 import math
 from collections import defaultdict, deque
 from typing import Iterable
@@ -19,7 +21,7 @@ def _prepare(triangles: Iterable[Triangle]):
     if not points:
         return faces, [], [], 1e-7, 1.0
     if any(not all(math.isfinite(value) for value in point) for point in points):
-        raise ValueError("La mesh contiene coordinate NaN o infinite; non posso analizzarla in sicurezza.")
+        raise ValueError(tr('La mesh contiene coordinate NaN o infinite; non posso analizzarla in sicurezza.', 'The mesh contains NaN or infinite coordinates and cannot be inspected safely.'))
     lows = [min(p[axis] for p in points) for axis in range(3)]
     highs = [max(p[axis] for p in points) for axis in range(3)]
     diagonal = math.sqrt(sum((highs[i] - lows[i]) ** 2 for i in range(3))) or 1.0
